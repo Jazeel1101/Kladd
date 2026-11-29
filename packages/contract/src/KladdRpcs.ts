@@ -1,6 +1,7 @@
 import {
   ClickThroughWindow,
   ClosableWindow,
+  InkFrame,
   LoggingOverlayState,
   PastSession,
   PillDock,
@@ -67,6 +68,8 @@ export class KladdRpcs extends RpcGroup.make(
     success: ScreenshotTray,
     stream: true,
   }),
+  /** The strokes the ink window draws over the main display, then every change (Linux clips). */
+  Rpc.make("WatchInk", { success: InkFrame, stream: true }),
   /** The flight window's screenshot has dropped into the pill. */
   Rpc.make("LandScreenshot", { payload: { id: ScreenshotId } }),
   /** Where the pill rests, which the logging overlay grows out of. The pill sends it once it is placed. */

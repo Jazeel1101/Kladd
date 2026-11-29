@@ -1,4 +1,5 @@
-import { hyprlandShortcut, onHyprland } from "@kladd/platform-linux";
+import { type Sessions, whileSessionActive } from "@kladd/core";
+import { hyprlandShortcut, hyprlandUnbind, onHyprland } from "@kladd/platform-linux";
 import { dialog, globalShortcut } from "electron";
 import { Effect, type Scope, Stream } from "effect";
 
@@ -16,9 +17,10 @@ export const captureErrorMessage = (
 };
 
 /**
- * Runs `action` whenever `accelerator` is pressed in any app, for as long as the scope is open,
- * and shows its failure as `message(error)`. Logs a warning, naming `what` goes off, when another
- * app already has the shortcut.
+ * Runs `action` whenever `accelerator` is pressed in any app while a session is active, and shows
+ * its failure as `message(error)`. Between sessions Kladd holds no keys, so apps keep them (a
+ * terminal's ⌃⇧C copies). Logs a warning, naming `what` goes off, when another app already has
+ * the shortcut.
  */
 export const registerShortcut = Effect.fn("registerShortcut")(function* <
   E extends { readonly _tag: string },
@@ -27,28 +29,39 @@ export const registerShortcut = Effect.fn("registerShortcut")(function* <
   action: Effect.Effect<unknown, E>,
   message: (error: E) => string,
   what: string,
-): Effect.fn.Return<void, never, Scope.Scope> {
-  const context = yield* Effect.context<never>();
+): Effect.fn.Return<void, never, Sessions | Scope.Scope> {
+  // Actions run in the layer's scope, so ending the session doesn't cut one short.
+  const scope = yield* Effect.scope;
   const run = action.pipe(
     Effect.asVoid,
     Effect.catch((error) => Effect.sync(() => dialog.showErrorBox("Kladd", message(error)))),
+    Effect.forkIn(scope),
   );
   // Electron's shortcuts are X11 grabs on Linux, which miss keys typed into Wayland apps.
   if (process.platform === "linux" && onHyprland()) {
-    const scope = yield* Effect.scope;
-    yield* hyprlandShortcut(accelerator).pipe(
-      Stream.runForEach(() => Effect.forkIn(run, scope)),
-      Effect.catch((reason) =>
-        Effect.logWarning(`Could not bind ${accelerator} in Hyprland; ${what} are off`, reason),
+    // A Kladd killed mid-session left its bind, which would keep the keys from apps.
+    yield* Effect.ignore(hyprlandUnbind(accelerator));
+    yield* whileSessionActive(
+      hyprlandShortcut(accelerator).pipe(
+        Stream.runForEach(() => run),
+        Effect.catch((reason) =>
+          Effect.logWarning(`Could not bind ${accelerator} in Hyprland; ${what} are off`, reason),
+        ),
       ),
-      Effect.forkScoped,
     );
     return;
   }
-  const registered = yield* Effect.acquireRelease(
-    Effect.sync(() => globalShortcut.register(accelerator, () => Effect.runForkWith(context)(run))),
-    () => Effect.sync(() => globalShortcut.unregister(accelerator)),
+  const context = yield* Effect.context<never>();
+  yield* whileSessionActive(
+    Effect.gen(function* () {
+      const registered = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          globalShortcut.register(accelerator, () => Effect.runForkWith(context)(run)),
+        ),
+        () => Effect.sync(() => globalShortcut.unregister(accelerator)),
+      );
+      if (!registered)
+        yield* Effect.logWarning(`${accelerator} is taken by another app; ${what} are off`);
+    }),
   );
-  if (!registered)
-    yield* Effect.logWarning(`${accelerator} is taken by another app; ${what} are off`);
 });

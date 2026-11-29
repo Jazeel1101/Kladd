@@ -9,7 +9,7 @@ import {
   isPaused,
   sessionState,
 } from "@kladd/domain";
-import { DateTime, Effect, Layer, Option, Ref, Stream } from "effect";
+import { DateTime, Effect, Exit, Layer, Option, Ref, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { LoggingOverlay } from "../logging/LoggingOverlay";
 import type { ScreenCapture } from "../ports/ScreenCapture";
@@ -35,6 +35,7 @@ import {
 } from "../testing";
 import { Clips } from "./Clips";
 import { Sessions } from "./Sessions";
+import { whileSessionActive } from "./whileSessionActive";
 
 const kladd = (
   options: {
@@ -769,5 +770,55 @@ describe("Sessions", () => {
       yield* Effect.yieldNow;
       assert.strictEqual((yield* Ref.get(yield* TranscriberLog)).prepared, 1);
     }).pipe(Effect.provide(kladd())),
+  );
+});
+
+describe("whileSessionActive", () => {
+  const settle = Effect.gen(function* () {
+    for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
+  });
+
+  it.effect(
+    "holds its effect only while a session is active, and lets go when its scope closes",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Sessions;
+        const log = yield* Ref.make<ReadonlyArray<string>>([]);
+        const note = (entry: string) => Ref.update(log, (all) => [...all, entry]);
+        const scope = yield* Scope.make();
+        yield* whileSessionActive(Effect.acquireRelease(note("held"), () => note("released"))).pipe(
+          Scope.provide(scope),
+        );
+        yield* settle;
+        assert.deepStrictEqual(yield* Ref.get(log), []);
+
+        yield* sessions.start("manual");
+        yield* settle;
+        assert.deepStrictEqual(yield* Ref.get(log), ["held"]);
+
+        // Ended and waiting for its log: no longer active.
+        yield* shoot;
+        yield* sessions.end;
+        yield* settle;
+        assert.deepStrictEqual(yield* Ref.get(log), ["held", "released"]);
+
+        yield* sessions.finishLogging;
+        yield* sessions.start("manual");
+        yield* settle;
+        // Discarded, as it held nothing.
+        yield* sessions.end;
+        yield* settle;
+        yield* sessions.start("manual");
+        yield* settle;
+        yield* Scope.close(scope, Exit.void);
+        assert.deepStrictEqual(yield* Ref.get(log), [
+          "held",
+          "released",
+          "held",
+          "released",
+          "held",
+          "released",
+        ]);
+      }).pipe(Effect.provide(kladd())),
   );
 });

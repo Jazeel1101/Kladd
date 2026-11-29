@@ -1,11 +1,13 @@
-import { OverlayWindows } from "@kladd/core";
+import { InkCanvas, OverlayWindows } from "@kladd/core";
 import {
   overlayMargin,
   placeWithoutPill,
   type Point,
   type Rect,
   type Size,
+  type InkFrame,
   type WindowKind,
+  emptyInk,
 } from "@kladd/domain";
 import {
   type HyprlandLayout,
@@ -17,7 +19,7 @@ import {
   raiseWindowOf,
 } from "@kladd/platform-linux";
 import { BrowserWindow, app, screen } from "electron";
-import { Deferred, Effect, Layer, Schedule } from "effect";
+import { Deferred, Effect, Layer, Schedule, SubscriptionRef } from "effect";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +100,14 @@ const windowTable: Record<WindowKind, WindowSpec> = {
   },
   flight: {
     // Always shown over the whole main display (core's Screenshots); this is only the fallback.
+    size: { width: 1440, height: 900 },
+    overlay: true,
+    noShadow: true,
+    position: () => ({ x: 0, y: 0 }),
+    effect: true,
+  },
+  ink: {
+    // Always shown over the whole main display (InkCanvasLive); this is only the fallback.
     size: { width: 1440, height: 900 },
     overlay: true,
     noShadow: true,
@@ -374,5 +384,28 @@ export const PillLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const windows = yield* OverlayWindows;
     yield* windows.show("pill");
+  }),
+);
+
+const drawsNothing = (frame: InkFrame) => frame.live === null && frame.fading.length === 0;
+
+/**
+ * InkCanvas port: the ink window over the main display, shown only while it draws something, so
+ * typing with ⇧ never maps a window. Its UI draws `frames` (apps/ui/src/ink/).
+ */
+export const InkCanvasLive = Layer.effect(
+  InkCanvas,
+  Effect.gen(function* () {
+    const windows = yield* OverlayWindows;
+    const now = yield* SubscriptionRef.make(emptyInk);
+    // Loaded now, so the first stroke doesn't wait for the ink window's UI. Only Linux draws ink here.
+    if (process.platform === "linux") yield* Effect.forkScoped(windows.prepare("ink"));
+    const draw = Effect.fn("InkCanvas.draw")(function* (frame: InkFrame) {
+      const before = yield* SubscriptionRef.getAndSet(now, frame);
+      if (drawsNothing(frame) && !drawsNothing(before)) yield* windows.hide("ink");
+      else if (!drawsNothing(frame) && drawsNothing(before))
+        yield* windows.show("ink", yield* windows.mainDisplay);
+    });
+    return InkCanvas.of({ draw, frames: SubscriptionRef.changes(now) });
   }),
 );

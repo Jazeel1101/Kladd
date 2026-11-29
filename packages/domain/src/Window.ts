@@ -10,8 +10,17 @@ import { Schema } from "effect";
  * - settings: the only normal window, opened from the menu.
  * - flight: ScreenshotFlight, a click-through overlay over the whole display that flies a new
  *   screenshot into the pill.
+ * - ink: InkCanvas, a click-through overlay over the main display that draws a clip's strokes
+ *   where Kladd draws them itself (Linux).
  */
-export const WindowKind = Schema.Literals(["pill", "logging", "expanded", "settings", "flight"]);
+export const WindowKind = Schema.Literals([
+  "pill",
+  "logging",
+  "expanded",
+  "settings",
+  "flight",
+  "ink",
+]);
 export type WindowKind = typeof WindowKind.Type;
 
 /**

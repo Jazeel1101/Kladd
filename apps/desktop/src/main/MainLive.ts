@@ -14,7 +14,7 @@ import { RpcServerLive } from "./rpc/server";
 import { ScreenshotProtocolLive } from "./screenshotProtocol";
 import { ScreenshotShortcutLive } from "./screenshotShortcut";
 import { UpdaterLive } from "./updater";
-import { OverlayWindowsLive, PillLive } from "./windows";
+import { InkCanvasLive, OverlayWindowsLive, PillLive } from "./windows";
 
 /**
  * The only place layers are wired together. Read bottom-up:
@@ -31,7 +31,10 @@ const AppAdaptersLive = Layer.succeed(
 );
 
 /** Ports implemented in this app: they need Electron, which only apps/desktop may import. */
-const ElectronPortsLive = OverlayWindowsLive.pipe(Layer.provide(ElectronAppLive));
+const ElectronPortsLive = InkCanvasLive.pipe(
+  Layer.provideMerge(OverlayWindowsLive),
+  Layer.provide(ElectronAppLive),
+);
 
 const CoreLive = Sessions.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(LoggingOverlay.layer, Clips.layer, Screenshots.layer)),

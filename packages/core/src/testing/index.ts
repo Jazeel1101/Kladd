@@ -21,6 +21,8 @@ import {
   type Session,
   SessionId,
   emptyFocus,
+  emptyInk,
+  type InkFrame,
   makeAppAdapter,
   sessionInfo,
   type AppAdapter,
@@ -28,11 +30,12 @@ import {
   type Rect,
   type WindowKind,
 } from "@kladd/domain";
-import { Context, Effect, Layer, Option, Ref, Stream } from "effect";
+import { Context, Effect, Layer, Option, Ref, Stream, SubscriptionRef } from "effect";
 import { AppAdapters } from "../ports/AppAdapters";
 import { ClipCapture } from "../ports/ClipCapture";
 import { FocusTracker } from "../ports/FocusTracker";
 import { Ids } from "../ports/Ids";
+import { InkCanvas } from "../ports/InkCanvas";
 import { OverlayWindows } from "../ports/OverlayWindows";
 import { ScreenCapture } from "../ports/ScreenCapture";
 import { SessionCapture } from "../ports/SessionCapture";
@@ -490,3 +493,24 @@ export const VideoFramesTest = (durations: Readonly<Record<string, number>> = {}
           : Effect.fail(new VideoFrameFailed({ reason: `${media} doesn't play` })),
     }),
   );
+
+/** What InkCanvasTest drew, every frame in order. Read it with `yield* InkCanvasLog` in a test. */
+export class InkCanvasLog extends Context.Service<InkCanvasLog, Ref.Ref<ReadonlyArray<InkFrame>>>()(
+  "kladd/core/testing/InkCanvasLog",
+) {}
+
+/** Draws nothing; keeps each frame in InkCanvasLog, and the last one for `frames`. */
+export const InkCanvasTest = Layer.unwrap(
+  Effect.gen(function* () {
+    const log = yield* Ref.make<ReadonlyArray<InkFrame>>([]);
+    const now = yield* SubscriptionRef.make(emptyInk);
+    const canvas = InkCanvas.of({
+      draw: (frame) =>
+        Ref.update(log, (all) => [...all, frame]).pipe(
+          Effect.andThen(SubscriptionRef.set(now, frame)),
+        ),
+      frames: SubscriptionRef.changes(now),
+    });
+    return Layer.mergeAll(Layer.succeed(InkCanvas, canvas), Layer.succeed(InkCanvasLog, log));
+  }),
+);
