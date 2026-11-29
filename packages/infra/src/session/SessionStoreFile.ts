@@ -30,8 +30,8 @@ const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(TimelineEve
 const decodeSegment = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptSegment));
 const decodeMark = Schema.decodeUnknownOption(Schema.fromJsonString(Mark));
 
-const sessionOf = ({ id, mode, startedAt, endedAt, loggedAt }: SessionInfo) =>
-  new Session({ id, mode, startedAt, endedAt, loggedAt });
+const sessionOf = ({ id, mode, startedAt, endedAt, loggedAt, pauses }: SessionInfo) =>
+  new Session({ id, mode, startedAt, endedAt, loggedAt, pauses });
 
 /**
  * SessionStore backed by a session folder per session in StorageConfig.dataDir's `sessions/`

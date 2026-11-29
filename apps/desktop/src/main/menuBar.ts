@@ -1,5 +1,5 @@
 import { Clips, LoggingOverlay, Sessions } from "@kladd/core";
-import { clock, elapsed, sessionState, type Session } from "@kladd/domain";
+import { clock, elapsed, isPaused, sessionState, type Session } from "@kladd/domain";
 import { Tray, app, nativeImage } from "electron";
 import { DateTime, Effect, Layer, Option, Schedule, Stream } from "effect";
 import { join } from "node:path";
@@ -8,13 +8,19 @@ import { PillMenu } from "./pillMenu";
 const icon = (name: string) =>
   nativeImage.createFromPath(join(app.getAppPath(), "assets", `${name}.png`));
 
-/** What the item shows: Kladd's symbol, or a red dot and the running time while a session records. */
+/**
+ * What the item shows: Kladd's symbol, or a red dot and the running time while a session records;
+ * paused, the symbol again and the frozen time, marked paused.
+ */
 const look = (session: Option.Option<Session>, clip: Option.Option<DateTime.Utc>) => {
   const now = DateTime.nowUnsafe();
   if (Option.isNone(session) || sessionState(session.value) !== "active") {
     return { recording: false, title: "", tip: "Kladd" };
   }
   const time = clock(elapsed(session.value, now));
+  if (isPaused(session.value)) {
+    return { recording: false, title: `❚❚ ${time}`, tip: `Kladd: paused at ${time}` };
+  }
   const title = Option.match(clip, {
     onNone: () => time,
     onSome: (start) => `Clip ${clock(DateTime.distance(start, now))} · ${time}`,

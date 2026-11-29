@@ -16,6 +16,8 @@ export class PillActions extends Context.Service<
   {
     readonly start: Effect.Effect<void>;
     readonly end: Effect.Effect<void>;
+    readonly pause: Effect.Effect<void>;
+    readonly resume: Effect.Effect<void>;
     readonly finishLogging: Effect.Effect<void>;
     readonly screenshot: Effect.Effect<void>;
     readonly clip: Effect.Effect<void>;
@@ -44,6 +46,14 @@ export const PillActionsLive = Layer.effect(
         }),
       ),
       end: sessions.end.pipe(
+        Effect.asVoid,
+        Effect.catchTag("NoActiveSession", () => Effect.void),
+      ),
+      pause: sessions.pause.pipe(
+        Effect.asVoid,
+        Effect.catchTag("NoActiveSession", () => Effect.void),
+      ),
+      resume: sessions.resume.pipe(
         Effect.asVoid,
         Effect.catchTag("NoActiveSession", () => Effect.void),
       ),

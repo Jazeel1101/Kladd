@@ -1,4 +1,4 @@
-import { DateTime, Duration, Schema } from "effect";
+import { DateTime, Duration, Effect, Schema } from "effect";
 
 /** Identifies one work session. Branded so it cannot be mixed up with other string IDs. */
 export const SessionId = Schema.String.pipe(Schema.brand("SessionId"));
@@ -12,6 +12,16 @@ export const CaptureMode = Schema.Literals(["manual", "auto"]);
 export type CaptureMode = typeof CaptureMode.Type;
 
 /**
+ * A break in an active session (GLOSSARY: "pause"): nothing is captured, and its time counts
+ * neither in the session's elapsed time nor toward its auto-end. `endedAt` is null while it lasts.
+ */
+export const Pause = Schema.Struct({
+  startedAt: Schema.DateTimeUtc,
+  endedAt: Schema.NullOr(Schema.DateTimeUtc),
+});
+export type Pause = typeof Pause.Type;
+
+/**
  * A work period the student writes one section of their log about (GLOSSARY: "økt"), with
  * everything captured in it. Started and ended from the menu bar or the pill; see sessionState.
  */
@@ -23,6 +33,8 @@ export class Session extends Schema.Class<Session, { readonly brand: unique symb
   endedAt: Schema.NullOr(Schema.DateTimeUtc),
   /** Set by the pill's Done once the student has written its log. */
   loggedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** Oldest first; only the last can be open. Missing in session folders from before pauses. */
+  pauses: Schema.Array(Pause).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 }) {}
 
 /**
@@ -35,25 +47,61 @@ export type SessionState = "active" | "ended" | "logged";
 export const sessionState = (session: Session): SessionState =>
   session.loggedAt !== null ? "logged" : session.endedAt !== null ? "ended" : "active";
 
-/** The session, ended at `at`. */
+/** Whether the session is in a pause: active, its last pause still open. */
+export const isPaused = (session: Session): boolean =>
+  session.endedAt === null && session.pauses.at(-1)?.endedAt === null;
+
+/** The pauses, the open one ended at `at`. */
+const closePause = (pauses: ReadonlyArray<Pause>, at: DateTime.Utc): ReadonlyArray<Pause> =>
+  pauses.map((pause) => (pause.endedAt === null ? { ...pause, endedAt: at } : pause));
+
+/** The active session, paused at `at`; as it is if already paused. */
+export const pauseSession = (session: Session, at: DateTime.Utc): Session =>
+  isPaused(session)
+    ? session
+    : new Session({
+        ...fieldsOf(session),
+        pauses: [...session.pauses, { startedAt: at, endedAt: null }],
+      });
+
+/** The paused session, resumed at `at`; as it is if not paused. */
+export const resumeSession = (session: Session, at: DateTime.Utc): Session =>
+  new Session({ ...fieldsOf(session), pauses: closePause(session.pauses, at) });
+
+/** The session, ended at `at`, which ends a pause it is in. */
 export const endSession = (session: Session, at: DateTime.Utc): Session =>
-  new Session({ ...fieldsOf(session), endedAt: at });
+  new Session({ ...fieldsOf(session), endedAt: at, pauses: closePause(session.pauses, at) });
 
 /** The ended session, its log written at `at`. */
 export const logSession = (session: Session, at: DateTime.Utc): Session =>
   new Session({ ...fieldsOf(session), loggedAt: at });
 
 /** A session's fields as a plain object, which, unlike the instance, can be spread. */
-export const fieldsOf = ({ id, mode, startedAt, endedAt, loggedAt }: Session) => ({
+export const fieldsOf = ({ id, mode, startedAt, endedAt, loggedAt, pauses }: Session) => ({
   id,
   mode,
   startedAt,
   endedAt,
   loggedAt,
+  pauses,
 });
 
-export const elapsed = (session: Session, now: DateTime.Utc): Duration.Duration =>
-  DateTime.distance(session.startedAt, session.endedAt ?? now);
+/** How long the session has run, until it ended or `now`, without its pauses: frozen while paused. */
+export const elapsed = (
+  session: Pick<Session, "startedAt" | "endedAt" | "pauses">,
+  now: DateTime.Utc,
+): Duration.Duration => {
+  const until = session.endedAt ?? now;
+  return session.pauses.reduce(
+    (left, { startedAt, endedAt }) => {
+      const to = DateTime.min(endedAt ?? until, until);
+      return DateTime.isLessThan(startedAt, to)
+        ? Duration.subtract(left, DateTime.distance(startedAt, to))
+        : left;
+    },
+    DateTime.distance(session.startedAt, until),
+  );
+};
 
 /**
  * A running time as a clock, which the menu bar item and the pill show: `0:07`, `12:34`, `1:02:03`.
@@ -75,14 +123,39 @@ export const sessionLength = Duration.hours(8);
 export const captureGrace = Duration.hours(1);
 
 /**
- * When an active session ends by itself: `sessionLength` after it started, or `captureGrace`
- * after the last of `captures` (when screenshots were taken and clips started or stopped), whichever
- * is later.
+ * When `length` of the session's unpaused time has passed since `from`, which is outside its
+ * pauses; null if a pause still open comes first.
  */
-export const autoEndAt = (session: Session, captures: ReadonlyArray<DateTime.Utc>): DateTime.Utc =>
-  captures.reduce(
-    (end, at) => DateTime.max(end, DateTime.addDuration(at, captureGrace)),
-    DateTime.addDuration(session.startedAt, sessionLength),
+const afterUnpaused = (
+  session: Session,
+  from: DateTime.Utc,
+  length: Duration.Duration,
+): DateTime.Utc | null => {
+  let at: DateTime.Utc | null = DateTime.addDuration(from, length);
+  for (const { startedAt, endedAt } of session.pauses) {
+    if (at === null || !DateTime.isLessThan(startedAt, at) || DateTime.isLessThan(startedAt, from))
+      continue;
+    at = endedAt === null ? null : DateTime.addDuration(at, DateTime.distance(startedAt, endedAt));
+  }
+  return at;
+};
+
+/**
+ * When an active session ends by itself: `sessionLength` of unpaused time after it started, or
+ * `captureGrace` of it after the last of `captures` (when screenshots were taken and clips started
+ * or stopped), whichever is later. Null while a pause holds it back: a paused session never ends
+ * by itself.
+ */
+export const autoEndAt = (
+  session: Session,
+  captures: ReadonlyArray<DateTime.Utc>,
+): DateTime.Utc | null =>
+  captures.reduce<DateTime.Utc | null>(
+    (end, at) => {
+      const after = afterUnpaused(session, at, captureGrace);
+      return end === null || after === null ? null : DateTime.max(end, after);
+    },
+    afterUnpaused(session, session.startedAt, sessionLength),
   );
 
 /** A session is active or waiting for its log, so another can't start. */

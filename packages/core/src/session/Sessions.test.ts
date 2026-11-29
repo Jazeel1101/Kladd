@@ -6,6 +6,7 @@ import {
   Session,
   SessionId,
   SummaryFailed,
+  isPaused,
   sessionState,
 } from "@kladd/domain";
 import { DateTime, Effect, Layer, Option, Ref, Stream } from "effect";
@@ -90,6 +91,7 @@ const stored = (id: string, fields: Partial<Session> = {}) =>
     startedAt: DateTime.makeUnsafe(0),
     endedAt: null,
     loggedAt: null,
+    pauses: [],
     ...fields,
   });
 
@@ -428,6 +430,114 @@ describe("Sessions", () => {
       const ended = Option.getOrThrow(yield* sessions.current);
       assert.deepStrictEqual(ended.endedAt, DateTime.makeUnsafe(8.5 * 3600 * 1000));
     }).pipe(Effect.provide(kladd())),
+  );
+
+  it.effect("pause finishes the clip and takes nothing until resume, which captures again", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      const clips = yield* Clips;
+      const store = yield* SessionStore;
+      yield* sessions.start("manual");
+      yield* clips.toggle;
+      yield* TestClock.adjust("1 minute");
+      const paused = yield* sessions.pause;
+      assert.isTrue(isPaused(paused));
+      assert.deepStrictEqual(yield* sessions.current, Option.some(paused));
+      assert.deepStrictEqual((yield* store.list)[0]?.session, paused);
+      const read = yield* store.read("/sessions/session-1");
+      assert.isNotNull(read.clips[0]?.info.stoppedAt);
+      assert.deepStrictEqual(Option.flatten(yield* Stream.runHead(clips.changes)), Option.none());
+      yield* clips.toggle;
+      yield* shoot;
+      const whilePaused = yield* store.read("/sessions/session-1");
+      assert.strictEqual(whilePaused.clips.length, 1);
+      assert.strictEqual(whilePaused.screenshots.length, 0);
+      // Pausing again changes nothing.
+      assert.deepStrictEqual(yield* sessions.pause, paused);
+
+      yield* TestClock.adjust("1 minute");
+      const resumed = yield* sessions.resume;
+      assert.isFalse(isPaused(resumed));
+      yield* shoot;
+      assert.strictEqual((yield* store.read("/sessions/session-1")).screenshots.length, 1);
+    }).pipe(Effect.provide(kladd())),
+  );
+
+  it.effect("pause and resume fail without an active session", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      assert.strictEqual((yield* Effect.flip(sessions.pause))._tag, "NoActiveSession");
+      assert.strictEqual((yield* Effect.flip(sessions.resume))._tag, "NoActiveSession");
+    }).pipe(Effect.provide(kladd())),
+  );
+
+  it.effect("a paused session ends like an active one, its pause ended with it", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      yield* sessions.start("manual");
+      yield* shoot;
+      yield* sessions.pause;
+      yield* TestClock.adjust("10 minutes");
+      const ended = Option.getOrThrow(yield* sessions.end);
+      assert.deepStrictEqual(yield* state, Option.some("ended"));
+      assert.isFalse(isPaused(ended));
+      assert.deepStrictEqual(ended.pauses, [
+        { startedAt: DateTime.makeUnsafe(0), endedAt: DateTime.makeUnsafe(10 * 60 * 1000) },
+      ]);
+      assert.deepStrictEqual(yield* shownWindows, ["logging"]);
+    }).pipe(Effect.provide(kladd())),
+  );
+
+  it.effect("a paused session never ends by itself, and paused time moves its end later", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      yield* sessions.start("manual");
+      yield* shoot;
+      yield* TestClock.adjust("1 hour");
+      yield* sessions.pause;
+      yield* TestClock.adjust("12 hours");
+      assert.deepStrictEqual(yield* state, Option.some("active"));
+      yield* sessions.resume;
+      // 1 h before the pause, so 7 h after it.
+      yield* TestClock.adjust("419 minutes");
+      assert.deepStrictEqual(yield* state, Option.some("active"));
+      yield* TestClock.adjust("1 minute");
+      const ended = Option.getOrThrow(yield* sessions.current);
+      assert.deepStrictEqual(ended.endedAt, DateTime.makeUnsafe(20 * 3600 * 1000));
+    }).pipe(Effect.provide(kladd())),
+  );
+
+  it.effect("a session paused in the last launch opens paused, taking nothing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("20 hours");
+      yield* Effect.gen(function* () {
+        const sessions = yield* Sessions;
+        const current = Option.getOrThrow(yield* sessions.current);
+        assert.isTrue(isPaused(current));
+        yield* shoot;
+        assert.strictEqual(
+          (yield* (yield* SessionStore).read("/sessions/left")).screenshots.length,
+          1,
+        );
+        yield* sessions.resume;
+        yield* shoot;
+        assert.strictEqual(
+          (yield* (yield* SessionStore).read("/sessions/left")).screenshots.length,
+          2,
+        );
+      }).pipe(
+        Effect.provide(
+          kladd({
+            stored: [
+              stored("left", {
+                pauses: [{ startedAt: DateTime.makeUnsafe(60_000), endedAt: null }],
+              }),
+            ],
+            screenshots: [shotIn("left")],
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("an active manual session from the last launch is resumed", () =>

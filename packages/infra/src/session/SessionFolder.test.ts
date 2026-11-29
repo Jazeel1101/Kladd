@@ -182,6 +182,7 @@ const leftUnfinished = Effect.fn("test.leftUnfinished")(function* (
       startedAt: now,
       endedAt: crashed ? null : now,
       loggedAt: null,
+      pauses: [],
     }),
   );
   const clip = yield* store.createClip(folder, {
@@ -435,6 +436,7 @@ describe("session folder", () => {
             startedAt,
             endedAt: null,
             loggedAt: null,
+            pauses: [],
           }),
         );
         yield* store.createClip(created, { startedAt, stoppedAt: startedAt, language: null });

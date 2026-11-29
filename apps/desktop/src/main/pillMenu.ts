@@ -1,7 +1,7 @@
 import { Clips, LoggingOverlay, OverlayWindows, Sessions } from "@kladd/core";
-import { sessionState } from "@kladd/domain";
+import { clock, elapsed, isPaused, sessionState } from "@kladd/domain";
 import { Menu, type MenuItemConstructorOptions, app } from "electron";
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { Context, DateTime, Effect, Layer, Option, Stream } from "effect";
 import { PillActions, captureMode } from "./pillActions";
 
 /**
@@ -31,7 +31,12 @@ export const PillMenuLive = Layer.effect(
     const run = (effect: Effect.Effect<void>) => () => Effect.runForkWith(context)(effect);
 
     const build = Effect.gen(function* () {
-      const state = Option.map(yield* sessions.current, sessionState);
+      const current = yield* sessions.current;
+      const state = Option.map(current, sessionState);
+      // The time stands still while paused, so the menu, rebuilt on resume, shows it as it is.
+      const paused = Option.filter(current, isPaused).pipe(
+        Option.map((session) => clock(elapsed(session, DateTime.nowUnsafe()))),
+      );
       const clip = Option.flatten(yield* Stream.runHead(clips.changes));
       const overlay = yield* Stream.runHead(logging.changes);
       const overlayOpen = Option.exists(overlay, (now) => now.open);
@@ -44,31 +49,39 @@ export const PillMenuLive = Layer.effect(
           { label: "Automatic (coming later)", type: "radio", enabled: false },
         ],
         onSome: (now) =>
-          now === "active"
+          now === "active" && Option.isSome(paused)
             ? [
-                {
-                  label: "Take screenshot",
-                  accelerator: "Control+Shift+C",
-                  click: run(actions.screenshot),
-                },
-                {
-                  label: Option.isSome(clip) ? "Stop clip" : "Start clip",
-                  accelerator: "Alt+Shift+C",
-                  click: run(actions.clip),
-                },
+                { label: `Paused at ${paused.value}`, enabled: false },
+                { label: "Resume session", click: run(actions.resume) },
                 { type: "separator" },
                 { label: "End session", click: run(actions.end) },
               ]
-            : [
-                { label: "Log settings", click: run(logging.toggleSettings) },
-                {
-                  label: "Summary",
-                  type: "checkbox",
-                  checked: overlayOpen,
-                  click: run(logging.toggle),
-                },
-                { label: "Done logging", click: run(actions.finishLogging) },
-              ],
+            : now === "active"
+              ? [
+                  {
+                    label: "Take screenshot",
+                    accelerator: "Control+Shift+C",
+                    click: run(actions.screenshot),
+                  },
+                  {
+                    label: Option.isSome(clip) ? "Stop clip" : "Start clip",
+                    accelerator: "Alt+Shift+C",
+                    click: run(actions.clip),
+                  },
+                  { type: "separator" },
+                  { label: "Pause session", click: run(actions.pause) },
+                  { label: "End session", click: run(actions.end) },
+                ]
+              : [
+                  { label: "Log settings", click: run(logging.toggleSettings) },
+                  {
+                    label: "Summary",
+                    type: "checkbox",
+                    checked: overlayOpen,
+                    click: run(logging.toggle),
+                  },
+                  { label: "Done logging", click: run(actions.finishLogging) },
+                ],
       });
       return Menu.buildFromTemplate([
         ...forState,

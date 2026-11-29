@@ -11,6 +11,7 @@ const session: OverviewInput["session"] = {
   startedAt: DateTime.makeUnsafe("2026-11-24T13:02:00Z"),
   endedAt: DateTime.makeUnsafe("2026-11-24T13:42:00Z"),
   loggedAt: null,
+  pauses: [],
   appVersion: "0.1.0",
   layout: 2,
 };
@@ -234,5 +235,26 @@ describe("renderOverview", () => {
     assert.notInclude(text, "## Segments");
     assert.notInclude(text, "timeline.jsonl");
     assert.notInclude(text, "a crash");
+  });
+
+  it("lists the pauses, and the duration without them", () => {
+    const text = renderOverview({
+      session: {
+        ...session,
+        mode: "manual",
+        pauses: [
+          {
+            startedAt: DateTime.makeUnsafe("2026-11-24T13:12:00Z"),
+            endedAt: DateTime.makeUnsafe("2026-11-24T13:27:00Z"),
+          },
+        ],
+      },
+      events: [],
+      screenshots: [],
+      clips: [],
+    });
+    assert.include(text, "Duration 0:40:00 (t=0–2400), 0:25:00 without pauses.");
+    assert.include(text, "Paused (the student took a break");
+    assert.include(text, "- t=600–1500");
   });
 });

@@ -8,6 +8,8 @@ import {
   emptyFocus,
   endSession,
   fieldsOf,
+  pauseSession,
+  resumeSession,
   sessionFolderName,
 } from "@kladd/domain";
 import { assert, describe, it } from "@effect/vitest";
@@ -33,6 +35,7 @@ const session = new Session({
   startedAt: DateTime.makeUnsafe("2026-11-24T13:02:00Z"),
   endedAt: null,
   loggedAt: null,
+  pauses: [],
 });
 
 describe("SessionStoreFile", () => {
@@ -58,6 +61,7 @@ describe("SessionStoreFile", () => {
         startedAt: "2026-11-24T13:02:00.000Z",
         endedAt: null,
         loggedAt: null,
+        pauses: [],
         appVersion: "1.2.3",
         layout: 2,
       });
@@ -84,6 +88,25 @@ describe("SessionStoreFile", () => {
       ]);
       yield* store.remove(newer);
       assert.deepStrictEqual(yield* store.list, [{ folder: older, session: ended }]);
+    }).pipe(Effect.provide(inTempDir)),
+  );
+
+  it.effect("saves pauses, and reads a session.json from before pauses as having none", () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore;
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* store.create(session);
+      const paused = resumeSession(
+        pauseSession(session, DateTime.makeUnsafe("2026-11-24T13:10:00Z")),
+        DateTime.makeUnsafe("2026-11-24T13:40:00Z"),
+      );
+      yield* store.update(folder, paused);
+      assert.deepStrictEqual(yield* store.list, [{ folder, session: paused }]);
+      yield* fs.writeFileString(
+        `${folder}/session.json`,
+        '{"id":"session-1","mode":"manual","startedAt":"2026-11-24T13:02:00.000Z","endedAt":null,"loggedAt":null,"appVersion":"1.2.3","layout":2}',
+      );
+      assert.deepStrictEqual(yield* store.list, [{ folder, session }]);
     }).pipe(Effect.provide(inTempDir)),
   );
 
