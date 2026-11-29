@@ -159,7 +159,7 @@ const viewOf = (
   if (session === null || state === "logged") return "hidden";
   if (state === "ended") return "logging";
   if (clipping) return "clip";
-  const fresh = Duration.isLessThan(elapsed(session, now), reveal);
+  const fresh = Duration.isLessThan(DateTime.distance(session.startedAt, now), reveal);
   if (pointed || fresh) return "controls";
   return landing ? "compact" : "hidden";
 };
