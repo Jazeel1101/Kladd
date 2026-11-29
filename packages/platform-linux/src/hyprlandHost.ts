@@ -72,6 +72,20 @@ export const hyprlandKeys = (accelerator: string): string =>
 export const shortcutEvent = (accelerator: string): string => `custom>>kladd:${accelerator}`;
 
 /**
+ * Removes every Hyprland bind on `accelerator`'s keys, such as the one a Kladd killed mid-session
+ * left behind: runtime binds last until Hyprland reloads its config.
+ */
+export const hyprlandUnbind = (accelerator: string): Effect.Effect<void, string> => {
+  const keys = hyprlandKeys(accelerator);
+  const classicKeys = keys.split(" + ");
+  const key = classicKeys.pop() ?? "";
+  return dispatchConfig(
+    `eval hl.unbind("${keys}")`,
+    `keyword unbind ${classicKeys.join(" ")},${key}`,
+  ).pipe(Effect.asVoid);
+};
+
+/**
  * Each press of `accelerator` in any app, through a Hyprland bind that sends a custom event:
  * Electron's own global shortcuts are X11 grabs, which XWayland only gets while one of its own
  * windows has focus. The bind replaces any other on those keys, in Lua, else as a classic
@@ -82,7 +96,7 @@ export const hyprlandShortcut = (accelerator: string): Stream.Stream<void, strin
   const classicKeys = keys.split(" + ");
   const key = classicKeys.pop() ?? "";
   const mods = classicKeys.join(" ");
-  const unbind = dispatchConfig(`eval hl.unbind("${keys}")`, `keyword unbind ${mods},${key}`);
+  const unbind = hyprlandUnbind(accelerator);
   // Unbound first: a Kladd that was killed left its bind, which would fire the action twice.
   const bind = Effect.ignore(unbind).pipe(
     Effect.andThen(

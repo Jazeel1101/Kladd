@@ -14,4 +14,5 @@ export * from "./ports/Transcriber";
 export * from "./ports/VideoFrames";
 export * from "./session/Clips";
 export * from "./session/Sessions";
+export * from "./session/whileSessionActive";
 export * from "./screenshot/Screenshots";
