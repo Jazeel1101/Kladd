@@ -30,8 +30,8 @@ import {
   toggleClipAtom,
 } from "../session/atoms";
 import { useClickThrough } from "../windows/useClickThrough";
-import { openMenuAtom, setScreenshotSlotAtom } from "./atoms";
-import { capsule, capsuleSlot } from "./capsule";
+import { openMenuAtom, setPillSizeAtom, setScreenshotSlotAtom } from "./atoms";
+import { capsule, capsuleSlot, pillSize } from "./capsule";
 
 /** How long the controls show after a session starts, so the student sees what they can do. */
 const reveal = Duration.seconds(3.5);
@@ -240,6 +240,7 @@ export const RecordingPill = () => {
 
   const openMenu = useAtomSet(openMenuAtom);
   const setSlot = useAtomSet(setScreenshotSlotAtom);
+  const setSize = useAtomSet(setPillSizeAtom);
   const end = useAtomSet(endSessionAtom);
   const finishLogging = useAtomSet(finishLoggingAtom);
   const screenshot = useAtomSet(takeScreenshotAtom);
@@ -364,6 +365,16 @@ export const RecordingPill = () => {
   };
 
   const hidden = view === "hidden";
+  const size = pillSize(hidden ? null : width, landing.busy);
+  const [fitWidth, fitHeight] = size === null ? [null, null] : [size.width, size.height];
+  useEffect(() => {
+    setSize({
+      payload: {
+        size:
+          fitWidth === null || fitHeight === null ? null : { width: fitWidth, height: fitHeight },
+      },
+    });
+  }, [fitWidth, fitHeight, setSize]);
   return (
     <div
       className="pointer-events-none relative h-screen w-screen select-none"
@@ -383,7 +394,8 @@ export const RecordingPill = () => {
             landing.image.dropping && "opacity-0",
           )}
           style={{
-            left: landing.image.rect.x,
+            // Centred: the window may shrink round it (pillSize), but its centre stays put.
+            left: `calc(50% - ${landing.image.rect.width / 2}px)`,
             top: landing.image.rect.y,
             width: landing.image.rect.width,
             height: landing.image.rect.height,

@@ -10,12 +10,14 @@ import {
 } from "@kladd/domain";
 import {
   type HyprlandLayout,
-  hyprlandCursor,
   hyprlandLayout,
   keepOverlayRule,
   onHyprland,
   pinWindowsOf,
+  placeWindowOf,
   raiseWindowOf,
+  returnFocusFrom,
+  windowTitle,
 } from "@kladd/platform-linux";
 import { BrowserWindow, app, screen } from "electron";
 import { Deferred, Effect, Layer, Schedule, SubscriptionRef } from "effect";
@@ -43,7 +45,11 @@ interface WindowSpec {
   readonly noShadow?: true;
   /** Never becomes the key window, even when clicked: it has nothing to type into. */
   readonly unfocusable?: true;
-  /** Starts letting clicks through; the UI turns that off over the parts it draws. */
+  /**
+   * Larger than what it draws: it starts letting clicks through, and the UI turns that off over
+   * the parts it draws. On Linux, where a window can't let clicks through and still see the
+   * pointer, it takes every click instead, and the UI shrinks it to what it draws (`fit`).
+   */
   readonly clickThrough?: true;
   /** Covers the whole work area instead of opening at `size`. */
   readonly fill?: true;
@@ -176,7 +182,8 @@ const overlayOptions = {
 const defaultBounds = (spec: WindowSpec, area: Rect): Rect =>
   spec.fill ? area : { ...spec.size, ...spec.position(spec.size, area) };
 
-const createWindow = (spec: WindowSpec) => {
+const createWindow = (kind: WindowKind) => {
+  const spec = windowTable[kind];
   const window = new BrowserWindow({
     ...(spec.overlay ? overlayOptions : { title: "Kladd" }),
     ...(spec.noShadow ? { hasShadow: false } : {}),
@@ -200,9 +207,15 @@ const createWindow = (spec: WindowSpec) => {
     else window.setAlwaysOnTop(true, "floating", spec.onTop ? 1 : 0);
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   }
-  if (spec.clickThrough) window.setIgnoreMouseEvents(true, { forward: true });
+  if (spec.clickThrough && process.platform !== "linux")
+    window.setIgnoreMouseEvents(true, { forward: true });
   // Effects never take the pointer, not even to see it move.
   if (spec.effect) window.setIgnoreMouseEvents(true);
+  // Hyprland finds each window by its title (placeWindowOf), so the page's title can't replace it.
+  if (process.platform === "linux") {
+    window.setTitle(windowTitle(kind));
+    window.on("page-title-updated", (event) => event.preventDefault());
+  }
   return window;
 };
 
@@ -242,6 +255,10 @@ export const OverlayWindowsLive = Layer.effect(
           Effect.logWarning("Could not set Hyprland's overlay rule", reason),
         ),
       );
+      yield* returnFocusFrom(process.pid).pipe(
+        Effect.catch((reason) => Effect.logWarning("Stopped returning focus from Kladd", reason)),
+        Effect.forkScoped,
+      );
     }
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => open.forEach(({ window }) => window.isDestroyed() || window.destroy())),
@@ -251,7 +268,7 @@ export const OverlayWindowsLive = Layer.effect(
       let entry = open.get(kind);
       if (entry === undefined || entry.window.isDestroyed()) {
         const created = {
-          window: createWindow(windowTable[kind]),
+          window: createWindow(kind),
           loaded: Deferred.makeUnsafe<void>(),
         };
         open.set(kind, created);
@@ -279,10 +296,13 @@ export const OverlayWindowsLive = Layer.effect(
       const window = yield* get(kind);
       const area = workArea(bounds ?? null);
       const target = bounds ?? defaultBounds(spec, area);
+      if (onLinuxHyprland && window.isVisible()) yield* place(kind, target);
       // Animate only moves of a window that is already on screen.
-      window.setBounds(target, window.isVisible());
+      else window.setBounds(target, window.isVisible());
       if (spec.overlay) {
         window.showInactive();
+        // Electron 43+ on X11 drops a window's click-through on its next show or move.
+        if (spec.effect && process.platform === "linux") window.setIgnoreMouseEvents(true);
         // Without macOS's relative levels, the onTop overlays are raised over the one just shown.
         if (process.platform !== "darwin" && spec.onTop !== true && spec.effect !== true) {
           for (const [other, entry] of open) {
@@ -290,7 +310,7 @@ export const OverlayWindowsLive = Layer.effect(
             entry.window.moveTop();
             // Hyprland ignores XWayland's raise.
             if (onLinuxHyprland) {
-              yield* raiseWindowOf(process.pid, entry.window.getBounds()).pipe(
+              yield* raiseWindowOf(process.pid, windowTitle(other)).pipe(
                 Effect.ignore,
                 Effect.delay("100 millis"),
                 Effect.forkIn(scope),
@@ -323,42 +343,43 @@ export const OverlayWindowsLive = Layer.effect(
       position: Point,
     ) {
       const window = yield* get(kind);
+      if (onLinuxHyprland) {
+        const { width, height } = window.getBounds();
+        return yield* place(kind, { ...position, width, height });
+      }
       window.setPosition(Math.round(position.x), Math.round(position.y), false);
     });
+
+    /** Under Hyprland, which places a mapped window where Electron can't (placeWindowOf). */
+    const place = (kind: WindowKind, bounds: Rect) =>
+      placeWindowOf(process.pid, windowTitle(kind), bounds).pipe(
+        Effect.catch((reason) => Effect.logWarning(`Could not place the ${kind} window`, reason)),
+      );
 
     const setClickThrough = Effect.fn("OverlayWindows.setClickThrough")(function* (
       kind: WindowKind,
       clickThrough: boolean,
     ) {
+      if (process.platform === "linux") return;
       const window = yield* get(kind);
       window.setIgnoreMouseEvents(clickThrough, { forward: true });
     });
 
-    // Linux Electron can't let clicks through and still see the pointer (`forward` is macOS and
-    // Windows only), so the pointer's moves over a click-through window are sent to its UI from
-    // Hyprland's cursor position; the UI then takes the clicks over what it draws (useClickThrough).
-    if (onLinuxHyprland) {
-      const over = new Map<WindowKind, string>();
-      const followPointer = Effect.gen(function* () {
-        if (hyprland === null) return;
-        const pointer = yield* hyprlandCursor(hyprland.origin).pipe(Effect.option);
-        if (pointer._tag === "None") return;
-        for (const [kind, { window }] of open) {
-          if (windowTable[kind].clickThrough !== true || window.isDestroyed()) continue;
-          const bounds = window.getBounds();
-          const at = { x: pointer.value.x - bounds.x, y: pointer.value.y - bounds.y };
-          const key = `${at.x},${at.y}`;
-          if (window.isVisible() && distance(bounds, pointer.value) === 0) {
-            if (over.get(kind) !== key)
-              window.webContents.sendInputEvent({ type: "mouseMove", ...at });
-            over.set(kind, key);
-          } else if (over.delete(kind)) {
-            window.webContents.sendInputEvent({ type: "mouseLeave", ...at });
-          }
-        }
-      });
-      yield* followPointer.pipe(Effect.repeat(Schedule.spaced("50 millis")), Effect.forkScoped);
-    }
+    const fit = Effect.fn("OverlayWindows.fit")(function* (kind: WindowKind, size: Size | null) {
+      if (process.platform !== "linux") return;
+      const window = yield* get(kind);
+      // A window can't be empty; 1 point is too small to be in the way.
+      const { width, height } = size ?? { width: 1, height: 1 };
+      const opened = defaultBounds(windowTable[kind], workArea(null));
+      const bounds = {
+        x: opened.x + Math.round((opened.width - width) / 2),
+        y: opened.y,
+        width: Math.round(width),
+        height: Math.round(height),
+      };
+      if (onLinuxHyprland && window.isVisible()) return yield* place(kind, bounds);
+      window.setBounds(bounds);
+    });
 
     return OverlayWindows.of({
       show,
@@ -366,6 +387,7 @@ export const OverlayWindowsLive = Layer.effect(
       prepare: (kind) => get(kind).pipe(Effect.asVoid),
       moveTo,
       setClickThrough,
+      fit,
       size: (kind) => windowTable[kind].size,
       workArea: (near) => Effect.sync(() => workArea(near)),
       mainDisplay: Effect.sync(mainDisplay),

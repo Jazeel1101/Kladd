@@ -17,6 +17,11 @@ export class OverlayWindows extends Context.Service<
     readonly moveTo: (kind: WindowKind, position: Point) => Effect.Effect<void>;
     /** Lets clicks pass through the window to the apps below; it still sees the pointer move. */
     readonly setClickThrough: (kind: WindowKind, clickThrough: boolean) => Effect.Effect<void>;
+    /**
+     * What the window draws now: `size`, centred at the top of where it opens, or nothing (null).
+     * Where clicks can't pass through a window's empty space (Linux), the window shrinks to it.
+     */
+    readonly fit: (kind: WindowKind, size: Size | null) => Effect.Effect<void>;
     /** The whole main display, menu bar included: what ScreenCapture.screenshot captures. */
     readonly mainDisplay: Effect.Effect<Rect>;
     readonly size: (kind: WindowKind) => Size;

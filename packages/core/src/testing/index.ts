@@ -443,6 +443,7 @@ export const OverlayWindowsTest = Layer.unwrap(
           { kind, bounds: { x, y, ...testSize }, moved: true },
         ]),
       setClickThrough: () => Effect.void,
+      fit: () => Effect.void,
       size: () => testSize,
       workArea: () => Effect.succeed(testDisplay),
       mainDisplay: Effect.succeed(testDisplay),
