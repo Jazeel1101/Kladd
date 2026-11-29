@@ -37,7 +37,6 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
       ToggleLoggingOverlay: () => logging.toggle,
       ToggleLogSettings: () => logging.toggleSettings,
       WatchLoggingOverlay: () => logging.changes,
-      SetPillDock: ({ dock }) => logging.pillAt(dock),
       WatchScreenshots: () => screenshots.changes,
       LandScreenshot: ({ id }) => screenshots.land(id),
       SetScreenshotSlot: ({ slot }) => screenshots.aimAt(slot),

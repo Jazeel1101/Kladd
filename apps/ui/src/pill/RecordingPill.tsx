@@ -30,8 +30,8 @@ import {
   toggleClipAtom,
 } from "../session/atoms";
 import { useClickThrough } from "../windows/useClickThrough";
-import { openMenuAtom, setPillDockAtom, setScreenshotSlotAtom } from "./atoms";
-import { capsule, capsuleDock, capsuleSlot } from "./capsule";
+import { openMenuAtom, setScreenshotSlotAtom } from "./atoms";
+import { capsule, capsuleSlot } from "./capsule";
 
 /** How long the controls show after a session starts, so the student sees what they can do. */
 const reveal = Duration.seconds(3.5);
@@ -144,7 +144,7 @@ const GearIcon = () => (
  * What the capsule shows, from the session and its clip. A session can run for hours, and the menu
  * bar item shows it records, so the capsule stays off screen while it does: it shows only while a
  * clip records, for a moment after the session starts (its controls, kept while the pointer is on
- * them), while a screenshot drops in, and in logging mode at its fixed width.
+ * them), while a screenshot drops in, and in logging mode.
  */
 type View = "hidden" | "compact" | "controls" | "clip" | "logging";
 
@@ -225,7 +225,7 @@ const useLanding = () => {
  * RecordingPill (GLOSSARY: "pille"): a capsule under the menu bar, top centre, in the spirit of
  * Scrawl's. It shows only when it has something to say (viewOf): the menu bar item is what shows a
  * session records. A clip shows its own time, the ⇧ ink hint and Finish. Ended, it holds the log's
- * buttons, and the logging overlay grows down out of it. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
+ * buttons, and the logging overlay opens beside the app the student writes in. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
  * same as the menu bar item's.
  */
 export const RecordingPill = () => {
@@ -239,7 +239,6 @@ export const RecordingPill = () => {
   const now = useNow(active);
 
   const openMenu = useAtomSet(openMenuAtom);
-  const setDock = useAtomSet(setPillDockAtom);
   const setSlot = useAtomSet(setScreenshotSlotAtom);
   const end = useAtomSet(endSessionAtom);
   const finishLogging = useAtomSet(finishLoggingAtom);
@@ -252,10 +251,8 @@ export const RecordingPill = () => {
 
   useClickThrough("pill");
   useEffect(() => {
-    const at = windowRect();
-    setDock({ payload: { dock: capsuleDock(at) } });
-    setSlot({ payload: { slot: capsuleSlot(at) } });
-  }, [setDock, setSlot]);
+    setSlot({ payload: { slot: capsuleSlot(windowRect()) } });
+  }, [setSlot]);
 
   const [hovered, setHovered] = useState(false);
   const linger = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -283,18 +280,14 @@ export const RecordingPill = () => {
   const view = viewOf(session, clipStart !== null, now, hovered, landing.busy);
   const time = session === null ? "" : clock(elapsed(session, now));
 
-  // The capsule springs to the width of what it holds; logging mode is fixed, for the overlay's neck.
+  // The capsule springs to the width of what it holds.
   const content = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number>(capsule.height);
   useLayoutEffect(() => {
     const element = content.current;
     if (element === null) return;
     const measure = () =>
-      setWidth(
-        view === "logging"
-          ? capsule.loggingWidth
-          : Math.max(capsule.height - 2, element.offsetWidth + 2 * inset + 2),
-      );
+      setWidth(Math.max(capsule.height - 2, element.offsetWidth + 2 * inset + 2));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -362,7 +355,7 @@ export const RecordingPill = () => {
         >
           <GearIcon />
         </Chip>
-        <span className="flex-1" />
+        <Divider />
         <Chip label="Done logging" tone="primary" onClick={run(finishLogging)}>
           Done
         </Chip>
@@ -371,7 +364,6 @@ export const RecordingPill = () => {
   };
 
   const hidden = view === "hidden";
-  const joined = view === "logging" && overlay?.open === true && overlay.join !== null;
   return (
     <div
       className="pointer-events-none relative h-screen w-screen select-none"
@@ -415,7 +407,7 @@ export const RecordingPill = () => {
         className={cn(
           "absolute left-1/2 flex -translate-x-1/2 items-center overflow-hidden border border-white/10",
           "transition-[width,opacity,scale,filter] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)]",
-          joined ? "shadow-none" : "shadow-[0_6px_18px_rgb(0_0_0/0.35)]",
+          "shadow-[0_6px_18px_rgb(0_0_0/0.35)]",
           hidden ? "pointer-events-none scale-[0.94] opacity-0 blur-[4px]" : "pointer-events-auto",
         )}
         style={{
@@ -431,8 +423,7 @@ export const RecordingPill = () => {
           ref={content}
           key={view}
           className={cn(
-            "flex h-full shrink-0 items-center gap-0.5 transition-opacity duration-200 starting:opacity-0",
-            view === "logging" ? "w-full" : "w-max",
+            "flex h-full w-max shrink-0 items-center gap-0.5 transition-opacity duration-200 starting:opacity-0",
           )}
         >
           {body[view]}

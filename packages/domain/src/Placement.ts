@@ -22,106 +22,63 @@ export interface Size {
 export const Edge = Schema.Literals(["left", "right", "top", "bottom"]);
 export type Edge = typeof Edge.Type;
 
-/**
- * Where the pill rests on screen (GLOSSARY: "pilleplass"), and the wall it is docked on, or null
- * while it floats. The capsule under the menu bar sends its logging-mode shape, on the top wall.
- */
-export const PillDock = Schema.Struct({ notch: Rect, wall: Schema.NullOr(Edge) });
-export type PillDock = typeof PillDock.Type;
-
-/**
- * Where an overlay that grows out of the pill meets the notch, in the overlay's window: the side of
- * its panel the pill is on, and the span of that side the notch covers, from the window's top (for
- * `left` and `right`) or left (for `top` and `bottom`). The overlay draws the neck there.
- */
-export const PillJoin = Schema.Struct({
-  side: Edge,
-  start: Schema.Finite,
-  end: Schema.Finite,
-});
-export type PillJoin = typeof PillJoin.Type;
-
-/**
- * Room an overlay that draws its own shadow leaves around its panel, inside its window. The panel's
- * side that joins the pill touches the notch, so the window reaches this far over the notch.
- */
-export const overlayMargin = 28;
-
-/** Space between an overlay without a pill to join and the screen's edge. */
+/** Space between an overlay and the window or screen edge it sits against. */
 const GAP = 8;
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), Math.max(min, max));
 
-/**
- * The side of the panel the pill is on: the panel grows away from the wall it is docked on. A
- * floating pill grows it toward the side with more room, across its long side, unless only its
- * short side leaves room for the whole panel.
- */
-const pillSide = ({ notch, wall }: PillDock, size: Size, screen: Rect): Edge => {
-  if (wall !== null) return wall;
-  // Room for the panel on each side of the notch, by the side of the panel the pill is then on.
-  const room = {
-    left: screen.x + screen.width - (notch.x + notch.width) - (size.width - overlayMargin),
-    right: notch.x - screen.x - (size.width - overlayMargin),
-    top: screen.y + screen.height - (notch.y + notch.height) - (size.height - overlayMargin),
-    bottom: notch.y - screen.y - (size.height - overlayMargin),
-  };
-  const roomier = (a: Edge, b: Edge): Edge => (room[a] >= room[b] ? a : b);
-  const long = notch.height >= notch.width ? roomier("left", "right") : roomier("top", "bottom");
-  const short = notch.height >= notch.width ? roomier("top", "bottom") : roomier("left", "right");
-  return room[long] < 0 && room[short] >= 0 ? short : long;
-};
+/** `rect` moved only as far as it takes to lie `GAP` inside `screen`. */
+const onScreen = (rect: Rect, screen: Rect): Rect => ({
+  ...rect,
+  x: Math.round(clamp(rect.x, screen.x + GAP, screen.x + screen.width - rect.width - GAP)),
+  y: Math.round(clamp(rect.y, screen.y + GAP, screen.y + screen.height - rect.height - GAP)),
+});
 
 /**
- * Where an overlay window of `size` goes to grow out of the pill's notch, inside `screen` (a
- * display's work area): its panel's side touches the notch's long side facing into the screen, and
- * it is centred on the notch along it, moved only to stay on screen. Also where the notch meets it.
+ * Where a panel of `size` goes beside the `window` the student writes in, inside `screen` (the
+ * work area of the window's display). Outside the window, on the side with the most room, its top
+ * level with the window's (left, right) or centred on it (top, bottom). With no room outside,
+ * inside the window against its `inside` edge, where it is least likely to cover the text: the
+ * right by default, as text starts at the left.
  */
-export const placeBesidePill = (
-  dock: PillDock,
+export const placeBesideWindow = (
+  window: Rect,
   size: Size,
   screen: Rect,
-): { readonly bounds: Rect; readonly join: PillJoin } => {
-  const { notch } = dock;
-  const side = pillSide(dock, size, screen);
-  const across = side === "left" || side === "right";
-  const centre = { x: notch.x + notch.width / 2, y: notch.y + notch.height / 2 };
-  const x = Math.round(
-    clamp(
-      side === "left"
-        ? notch.x + notch.width - overlayMargin
-        : side === "right"
-          ? notch.x - size.width + overlayMargin
-          : centre.x - size.width / 2,
-      screen.x,
-      screen.x + screen.width - size.width,
-    ),
-  );
-  const y = Math.round(
-    clamp(
-      side === "top"
-        ? notch.y + notch.height - overlayMargin
-        : side === "bottom"
-          ? notch.y - size.height + overlayMargin
-          : centre.y - size.height / 2,
-      screen.y,
-      screen.y + screen.height - size.height,
-    ),
-  );
-  const start = across ? notch.y - y : notch.x - x;
-  const length = across ? notch.height : notch.width;
-  return {
-    bounds: { x, y, width: size.width, height: size.height },
-    join: { side, start, end: start + length },
+  inside: Edge = "right",
+): Rect => {
+  // Room left over on each side once the panel and its gaps fit there.
+  const room: Record<Edge, number> = {
+    left: window.x - screen.x - size.width - 2 * GAP,
+    right: screen.x + screen.width - (window.x + window.width) - size.width - 2 * GAP,
+    top: window.y - screen.y - size.height - 2 * GAP,
+    bottom: screen.y + screen.height - (window.y + window.height) - size.height - 2 * GAP,
   };
+  const sides: ReadonlyArray<Edge> = ["right", "left", "bottom", "top"];
+  const outside = sides.reduce((best, side) => (room[side] > room[best] ? side : best));
+  const centreX = window.x + (window.width - size.width) / 2;
+  const centreY = window.y + (window.height - size.height) / 2;
+  if (room[outside] >= 0) {
+    const at = {
+      left: { x: window.x - GAP - size.width, y: window.y },
+      right: { x: window.x + window.width + GAP, y: window.y },
+      top: { x: centreX, y: window.y - GAP - size.height },
+      bottom: { x: centreX, y: window.y + window.height + GAP },
+    }[outside];
+    return onScreen({ ...at, ...size }, screen);
+  }
+  const at = {
+    left: { x: window.x + GAP, y: centreY },
+    right: { x: window.x + window.width - GAP - size.width, y: centreY },
+    top: { x: centreX, y: window.y + GAP },
+    bottom: { x: centreX, y: window.y + window.height - GAP - size.height },
+  }[inside];
+  return onScreen({ ...at, ...size }, screen);
 };
 
-/**
- * Where an overlay goes before the pill has said where it rests: vertically centred at the right
- * edge of the screen.
- */
-export const placeWithoutPill = (size: Size, screen: Rect): Rect => ({
+/** Where an overlay goes when there is no window to put it beside: vertically centred at the right edge of the screen. */
+export const placeWithoutWindow = (size: Size, screen: Rect): Rect => ({
   x: screen.x + screen.width - size.width - GAP,
   y: screen.y + Math.round((screen.height - size.height) / 2),
   width: size.width,

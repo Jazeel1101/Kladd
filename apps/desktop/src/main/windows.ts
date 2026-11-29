@@ -1,7 +1,6 @@
 import { InkCanvas, OverlayWindows } from "@kladd/core";
 import {
-  overlayMargin,
-  placeWithoutPill,
+  placeWithoutWindow,
   type Point,
   type Rect,
   type Size,
@@ -78,15 +77,13 @@ const windowTable: Record<WindowKind, WindowSpec> = {
     }),
   },
   logging: {
-    // A 2:3 panel, and room around it for the shadow the UI draws round the panel and its neck
-    // into the pill (apps/ui/src/logging/LoggingOverlay.tsx).
-    size: { width: 360 + 2 * overlayMargin, height: 540 + 2 * overlayMargin },
+    // Exactly the panel (apps/ui/src/logging/LoggingOverlay.tsx): no empty, click-through parts.
+    // macOS draws its shadow.
+    size: { width: 320, height: 460 },
     overlay: true,
-    noShadow: true,
     unfocusable: true,
-    clickThrough: true,
-    // Normally grown out of the pill by core's LoggingOverlay; this is only the fallback.
-    position: placeWithoutPill,
+    // Normally placed beside the writing app by core's LoggingOverlay; this is only the fallback.
+    position: placeWithoutWindow,
   },
   expanded: {
     size: { width: 720, height: 560 },

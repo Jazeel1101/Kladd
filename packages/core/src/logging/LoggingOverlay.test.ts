@@ -1,12 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  FocusTrackingFailed,
-  emptyFocus,
-  makeAppAdapter,
-  overlayMargin,
-  type FocusSnapshot,
-  type PillDock,
-} from "@kladd/domain";
+import { FocusTrackingFailed, emptyFocus, makeAppAdapter, type FocusSnapshot } from "@kladd/domain";
 import { Deferred, Effect, Fiber, Layer, Queue, Ref, Stream } from "effect";
 import {
   AppAdaptersTest,
@@ -24,8 +17,12 @@ const notesWithPage = makeAppAdapter({
 const app = { bundleId: "com.apple.Notes", name: "Notes" };
 const page = (title: string): FocusSnapshot => ({ ...emptyFocus, app, title });
 
-/** A column notch docked on the left wall of the test's 1440x900 screen, its middle at y = 465. */
-const leftDock: PillDock = { notch: { x: 0, y: 400, width: 46, height: 130 }, wall: "left" };
+/** A Notes window on the left of the test's 1440x900 screen, with room on its right. */
+const notesWindow = { x: 40, y: 60, width: 800, height: 700 };
+const inWindow = (title: string, window = notesWindow): FocusSnapshot => ({
+  ...page(title),
+  window,
+});
 
 const provide = (
   focus: FocusSnapshot | FocusTrackingFailed | Effect.Effect<FocusSnapshot> = page("Uke 1 – Notes"),
@@ -54,37 +51,50 @@ const now = Effect.gen(function* () {
 });
 
 describe("LoggingOverlay.open", () => {
-  it.effect("grows out of the pill where it rests, centred on the notch", () =>
+  it.effect("opens beside the window the user writes in", () =>
     Effect.gen(function* () {
-      const overlay = yield* LoggingOverlay;
-      yield* overlay.pillAt(leftDock);
-      yield* overlay.open;
+      yield* (yield* LoggingOverlay).open;
       assert.deepStrictEqual(yield* shown, [
-        {
-          kind: "logging",
-          bounds: { x: 46 - overlayMargin, y: 265, width: 300, height: 400 },
-        },
+        { kind: "logging", bounds: { x: 848, y: 60, width: 300, height: 400 } },
       ]);
       assert.deepStrictEqual(yield* now, {
         open: true,
         panel: "summary",
         target: { app: "Notes", document: "Uke 1" },
-        join: { side: "left", start: 135, end: 265 },
       });
-    }).pipe(provide()),
+    }).pipe(provide(inWindow("Uke 1 – Notes"))),
   );
 
-  it.effect("opens at the screen's right edge, unjoined, before the pill has rested", () =>
+  it.effect("goes where the app's adapter places it", () =>
     Effect.gen(function* () {
-      const overlay = yield* LoggingOverlay;
-      yield* overlay.open;
+      yield* (yield* LoggingOverlay).open;
+      assert.deepStrictEqual((yield* shown)[0]?.bounds, { x: 1, y: 2, width: 300, height: 400 });
+    }).pipe(
+      Effect.provide(
+        LoggingOverlay.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              FocusTrackerTest(inWindow("Uke 1 – Notes")),
+              AppAdaptersTest([
+                { ...notesWithPage, place: (_, size) => ({ x: 1, y: 2, ...size }) },
+              ]),
+              OverlayWindowsTest,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("opens at the screen's right edge when the app's window is unknown", () =>
+    Effect.gen(function* () {
+      yield* (yield* LoggingOverlay).open;
       assert.deepStrictEqual((yield* shown)[0]?.bounds, {
         x: 1132,
         y: 250,
         width: 300,
         height: 400,
       });
-      assert.isNull((yield* now)?.join);
     }).pipe(provide()),
   );
 
@@ -164,37 +174,6 @@ describe("the pill's buttons", () => {
   );
 });
 
-describe("LoggingOverlay.pillAt", () => {
-  it.effect("moves the open overlay with the pill, without its neck while the pill moves", () =>
-    Effect.gen(function* () {
-      const overlay = yield* LoggingOverlay;
-      yield* overlay.pillAt(leftDock);
-      yield* overlay.open;
-      yield* overlay.pillAt(null);
-      assert.isNull((yield* now)?.join, "the pill is moving");
-      const right: PillDock = { notch: { ...leftDock.notch, x: 1440 - 46 }, wall: "right" };
-      yield* overlay.pillAt(right);
-      const last = (yield* shown).at(-1);
-      assert.deepStrictEqual(last, {
-        kind: "logging",
-        bounds: { x: 1440 - 46 - 300 + overlayMargin, y: 265, width: 300, height: 400 },
-        moved: true,
-      });
-      assert.strictEqual((yield* now)?.join?.side, "right");
-    }).pipe(provide()),
-  );
-
-  it.effect("a pill that moves while the overlay is closed only changes where it opens", () =>
-    Effect.gen(function* () {
-      const overlay = yield* LoggingOverlay;
-      yield* overlay.pillAt(leftDock);
-      assert.deepStrictEqual(yield* shown, []);
-      yield* overlay.open;
-      assert.strictEqual((yield* shown)[0]?.bounds?.x, 46 - overlayMargin);
-    }).pipe(provide()),
-  );
-});
-
 describe("while open", () => {
   const other = { ...emptyFocus, app: { bundleId: "com.apple.Safari", name: "Safari" } };
 
@@ -262,6 +241,30 @@ describe("while open", () => {
         }),
       );
       assert.deepStrictEqual(seen, [null, "Uke 1"]);
+    }),
+  );
+
+  it.effect("moves with the app's window, and only when it moves", () =>
+    Effect.gen(function* () {
+      const changes = yield* Queue.unbounded<FocusSnapshot>();
+      yield* Effect.gen(function* () {
+        yield* (yield* LoggingOverlay).open;
+        const moved = { ...notesWindow, x: 600 };
+        yield* Queue.offerAll(changes, [
+          inWindow("Uke 1 – Notes"),
+          inWindow("Uke 2 – Notes"),
+          page("Uke 2 – Notes"),
+          inWindow("Uke 2 – Notes", moved),
+        ]);
+        for (let i = 0; i < 6; i++) yield* Effect.yieldNow;
+        assert.deepStrictEqual(
+          (yield* shown).map((s) => [s.bounds?.x, s.moved === true]),
+          [
+            [848, false],
+            [600 - 8 - 300, true],
+          ],
+        );
+      }).pipe(provide(inWindow("Uke 1 – Notes"), Stream.fromQueue(changes)));
     }),
   );
 });
