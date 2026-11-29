@@ -1,17 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  closedLoggingOverlay,
-  overlayMargin,
-  type LoggingOverlayState,
-  type WritingTarget,
-} from "@kladd/domain";
+import { clock, closedLoggingOverlay, elapsed, type WritingTarget } from "@kladd/domain";
+import { DateTime } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef } from "react";
 import { liquidColor } from "../lib/liquid";
-import { useClickThrough } from "../windows/useClickThrough";
+import { sessionAtom } from "../session/atoms";
 import { loggingOverlayAtom, summaryAtom } from "./atoms";
-import { KladdIcon } from "./icons";
-import { growOrigin, neck, panelRadius } from "./neck";
 import { Summary } from "./Summary";
 
 /** Where the student writes, as the app adapter reports it: "Microsoft OneNote › Uke 3". */
@@ -20,22 +14,37 @@ const where = ({ app, document }: WritingTarget): string => {
   return parts.length === 0 ? "Finner ikke hvor du skriver" : `Følger: ${parts.join(" › ")}`;
 };
 
-const Header = ({ title, target }: { readonly title: string; readonly target: WritingTarget }) => (
-  <header className="flex items-center gap-3 px-5 pt-5 pb-4 select-none">
-    <KladdIcon size={36} />
-    {/* Padded on the right as wide as the icon, so the title sits in the panel's middle. */}
-    <div className="flex min-w-0 flex-1 flex-col items-center pr-12 text-center">
-      <h1 className="text-[15px] font-medium tracking-[-0.01em] text-zinc-50">{title}</h1>
-      <p className="max-w-full truncate text-xs text-zinc-400">{where(target)}</p>
-    </div>
+/** The session's time and where the student writes, over the panel's title. */
+const Header = ({
+  title,
+  time,
+  target,
+}: {
+  readonly title: string;
+  readonly time: string | null;
+  readonly target: WritingTarget;
+}) => (
+  <header className="flex shrink-0 flex-col gap-1 px-4 pt-3.5 pb-3 select-none">
+    <p className="flex min-w-0 items-center gap-2 text-[11.5px] text-zinc-500">
+      {time !== null && (
+        <span className="flex shrink-0 items-center gap-1.5 font-semibold text-zinc-300 tabular-nums">
+          <span className="size-1.5 rounded-full bg-zinc-500" aria-hidden />
+          {time}
+        </span>
+      )}
+      <span className="truncate">{where(target)}</span>
+    </p>
+    <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-zinc-50">{title}</h1>
   </header>
 );
 
 const Setting = ({ title, text }: { readonly title: string; readonly text: string }) => (
-  <li className="flex flex-col gap-1 rounded-xl bg-zinc-800/80 px-4 py-3">
-    <div className="flex items-baseline justify-between gap-2">
+  <li className="flex flex-col gap-1 rounded-2xl border border-white/5 bg-white/5 px-3.5 py-3">
+    <div className="flex items-center justify-between gap-2">
       <p className="font-medium text-zinc-100">{title}</p>
-      <p className="text-xs text-zinc-500">Kommer snart</p>
+      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-400">
+        Kommer snart
+      </span>
     </div>
     <p className="text-zinc-400">{text}</p>
   </li>
@@ -43,7 +52,7 @@ const Setting = ({ title, text }: { readonly title: string; readonly text: strin
 
 /** The log's settings, swapped in for the summary by the pill's settings button. */
 const LogSettings = () => (
-  <ul className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-5 leading-relaxed">
+  <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3 leading-relaxed">
     <Setting title="Språkmodell" text="Hvilken modell som skriver loggen." />
     <Setting
       title="Nøkkel eller abonnement"
@@ -53,93 +62,51 @@ const LogSettings = () => (
 );
 
 /**
- * Each time the overlay opens, its panel springs out of the join with the pill, with an
- * overshoot, and the neck fades in with it. Only transform and opacity animate, so the compositor
- * runs it without repainting the panel. Core shows the window with the new join before it says the
- * overlay is open.
- */
-const useGrow = (
-  panel: React.RefObject<HTMLElement | null>,
-  neckPath: React.RefObject<SVGSVGElement | null>,
-  state: LoggingOverlayState,
-) => {
-  const { open, join } = state;
-  const joinAtOpen = useRef(join);
-  joinAtOpen.current = join;
-  useEffect(() => {
-    const element = panel.current;
-    if (!open || element === null) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const from = joinAtOpen.current;
-    const size = { width: element.offsetWidth, height: element.offsetHeight };
-    element.style.transformOrigin = from === null ? "center" : growOrigin(from, size);
-    const timing = { duration: 380, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" };
-    element.animate(
-      [
-        { transform: `scale(${from === null ? 0.96 : 0.3})`, opacity: 0 },
-        { opacity: 1, offset: 0.3 },
-        { transform: "scale(1)", opacity: 1 },
-      ],
-      timing,
-    );
-    neckPath.current?.animate(
-      [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 1 }],
-      timing,
-    );
-  }, [open, panel, neckPath]);
-};
-
-/**
  * LoggingOverlay (GLOSSARY: "loggeoverlegg"): the ended session's summary, which the student writes
- * their log from. It grows down out of the pill's capsule when a session ends, and the two read as
- * one shape: its window lies under the pill's and draws the neck where they join (./neck.ts). Fixed
- * in size; the summary scrolls inside it. It never takes keyboard focus. The pill's settings button
- * swaps in the log's settings, and its Summary and Done close it, so it has no close button.
+ * their log from, in the capsule's style. Core opens its window beside the app the student writes
+ * in, exactly the panel's size, so it has no empty, click-through parts. Fixed in size; the summary
+ * scrolls inside it. It never takes keyboard focus. The pill's settings button swaps in the log's
+ * settings, and its Summary and Done close it, so it has no close button.
  */
 export const LoggingOverlay = () => {
   const now = useAtomValue(loggingOverlayAtom);
   const state = AsyncResult.isSuccess(now) ? now.value : closedLoggingOverlay;
   const summary = useAtomValue(summaryAtom);
+  const opened = useAtomValue(sessionAtom);
+  const session = AsyncResult.isSuccess(opened) ? opened.value : null;
+  // An ended session's time no longer runs.
+  const time = session === null ? null : clock(elapsed(session, DateTime.nowUnsafe()));
   const panel = useRef<HTMLElement>(null);
-  const neckRef = useRef<SVGSVGElement>(null);
-  useClickThrough("logging");
-  useGrow(panel, neckRef, state);
-  const joint =
-    state.join === null ? null : neck(state.join, { width: innerWidth, height: innerHeight });
+
+  // Fades in each time it opens. Only transform and opacity animate, so the compositor runs it.
+  useEffect(() => {
+    if (!state.open || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    panel.current?.animate(
+      [
+        { transform: "scale(0.97)", opacity: 0 },
+        { transform: "scale(1)", opacity: 1 },
+      ],
+      { duration: 180, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+  }, [state.open]);
 
   return (
-    <div className="relative h-screen w-screen">
-      <section
-        ref={panel}
-        data-hit
-        className="absolute flex flex-col overflow-hidden text-[13px] text-zinc-200 antialiased shadow-[0_12px_28px_rgb(0_0_0/0.4),0_2px_6px_rgb(0_0_0/0.25)]"
-        style={{ inset: overlayMargin, borderRadius: panelRadius, background: liquidColor }}
-      >
-        <Header
-          title={state.panel === "summary" ? "Oppsummering" : "Innstillinger for loggen"}
-          target={state.target}
-        />
-        {state.panel === "summary" ? (
-          <Summary summary={AsyncResult.isSuccess(summary) ? summary.value : null} />
-        ) : (
-          <LogSettings />
-        )}
-      </section>
-      {/*
-        Over the panel, so the panel's shadow doesn't darken the flares. They cast none of their
-        own: it would fall across the panel's side.
-      */}
-      {joint !== null && (
-        <svg ref={neckRef} className="pointer-events-none absolute inset-0 size-full" aria-hidden>
-          <path
-            data-hit
-            className="pointer-events-auto"
-            d={joint.d}
-            transform={joint.transform}
-            fill={liquidColor}
-          />
-        </svg>
+    <section
+      ref={panel}
+      className="flex h-screen w-screen flex-col overflow-hidden rounded-[18px] border border-white/10 text-[12.5px] text-zinc-300 antialiased"
+      style={{ background: liquidColor }}
+    >
+      <Header
+        title={state.panel === "summary" ? "Oppsummering" : "Innstillinger for loggen"}
+        time={time}
+        target={state.target}
+      />
+      <div className="h-px shrink-0 bg-white/10" aria-hidden />
+      {state.panel === "summary" ? (
+        <Summary summary={AsyncResult.isSuccess(summary) ? summary.value : null} />
+      ) : (
+        <LogSettings />
       )}
-    </div>
+    </section>
   );
 };

@@ -89,7 +89,7 @@ const notWritten = {
  * far the summary agent has come. It scrolls inside the overlay, which never grows.
  */
 export const Summary = ({ summary }: { readonly summary: SummaryStatus | null }) => (
-  <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-5 pb-5 leading-relaxed [scrollbar-width:thin]">
+  <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3 leading-[1.6] [scrollbar-color:rgb(255_255_255/0.15)_transparent] [scrollbar-width:thin]">
     {summary?._tag === "Written" ? (
       <Blocks blocks={parseMarkdown(summary.text)} />
     ) : (

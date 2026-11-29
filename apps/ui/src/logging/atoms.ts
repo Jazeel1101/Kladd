@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import { KladdClient } from "../rpc";
 
-/** The logging overlay: open or not, its panel, the writing target and its join to the pill. */
+/** The logging overlay: open or not, its panel, and the writing target. */
 export const loggingOverlayAtom = KladdClient.runtime.atom(
   Stream.unwrap(
     KladdClient.use((client) => Effect.succeed(client("WatchLoggingOverlay", undefined))),

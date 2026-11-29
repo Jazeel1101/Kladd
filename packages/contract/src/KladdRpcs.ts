@@ -4,7 +4,6 @@ import {
   InkFrame,
   LoggingOverlayState,
   PastSession,
-  PillDock,
   ScreenshotId,
   ScreenshotSlot,
   ScreenshotTray,
@@ -72,14 +71,12 @@ export class KladdRpcs extends RpcGroup.make(
   Rpc.make("WatchInk", { success: InkFrame, stream: true }),
   /** The flight window's screenshot has dropped into the pill. */
   Rpc.make("LandScreenshot", { payload: { id: ScreenshotId } }),
-  /** Where the pill rests, which the logging overlay grows out of. The pill sends it once it is placed. */
-  Rpc.make("SetPillDock", { payload: { dock: Schema.NullOr(PillDock) } }),
   /** Where a ⌃⇧C screenshot lands under the pill. The pill sends it once it is placed. */
   Rpc.make("SetScreenshotSlot", { payload: { slot: ScreenshotSlot } }),
   Rpc.make("HideWindow", { payload: { kind: ClosableWindow } }),
   /**
    * Whether clicks on a window pass through to the apps below. The window is larger than what it
-   * draws (the capsule, the overlay's panel), so the UI turns this off only while the pointer is over it.
+   * draws (the capsule), so the UI turns this off only while the pointer is over it.
    */
   Rpc.make("SetClickThrough", {
     payload: { kind: ClickThroughWindow, clickThrough: Schema.Boolean },
