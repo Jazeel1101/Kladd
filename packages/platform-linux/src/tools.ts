@@ -55,7 +55,9 @@ interface Recorder {
 /**
  * Starts a long-running recorder (gpu-screen-recorder, ffmpeg) and succeeds once `ready` does,
  * polled every 100 ms for up to `timeout`. Closing the scope stops it too, but can't report a
- * failure. Fails if it exits or never gets ready.
+ * failure. Fails if it exits or never gets ready. If Kladd dies (a crash, a force quit) the
+ * recorder gets SIGINT from the kernel (`setpriv --pdeathsig`) and finishes its file, instead of
+ * recording on with no one to stop it.
  */
 export const startRecorder = Effect.fn("tools.startRecorder")(function* (
   spawner: Spawner,
@@ -65,7 +67,12 @@ export const startRecorder = Effect.fn("tools.startRecorder")(function* (
   timeout: "10 seconds" | "5 seconds",
 ) {
   const handle = yield* spawner
-    .spawn(ChildProcess.make(command, args, { killSignal: "SIGINT", forceKillAfter: "10 seconds" }))
+    .spawn(
+      ChildProcess.make("setpriv", ["--pdeathsig", "INT", "--", command, ...args], {
+        killSignal: "SIGINT",
+        forceKillAfter: "10 seconds",
+      }),
+    )
     .pipe(Effect.mapError((cause) => `${command}: ${reasonOf(cause)}`));
   const stderr = yield* Effect.forkScoped(text(handle.stderr));
   yield* Effect.forkScoped(Stream.runDrain(handle.stdout));

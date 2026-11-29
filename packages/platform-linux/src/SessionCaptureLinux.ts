@@ -6,7 +6,10 @@ import { ChildProcessSpawner } from "effect/process";
 import { startVideo } from "./ScreenCaptureLinux";
 import { startRecorder } from "./tools";
 
-/** ffmpeg's arguments to record the default microphone (PulseAudio or PipeWire) into `file`. */
+/**
+ * ffmpeg's arguments to record the default microphone (PulseAudio or PipeWire) into `file`,
+ * fragmented every second and flushed, so a file cut off by a crash still plays up to then.
+ */
 export const audioArgs = (file: string): ReadonlyArray<string> => [
   "-nostdin",
   "-hide_banner",
@@ -20,6 +23,12 @@ export const audioArgs = (file: string): ReadonlyArray<string> => [
   "aac",
   "-b:a",
   "96k",
+  "-movflags",
+  "+empty_moov+delay_moov",
+  "-frag_duration",
+  "1000000",
+  "-flush_packets",
+  "1",
   "-y",
   file,
 ];

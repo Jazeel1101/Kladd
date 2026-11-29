@@ -17,7 +17,8 @@ const recorder = Effect.fn("test.recorder")(function* (script: string, file: str
   );
 });
 
-describe("startRecorder", () => {
+// Recorders run under setpriv (util-linux), which macOS, where the check runs too, doesn't have.
+describe.skipIf(process.platform !== "linux")("startRecorder", () => {
   it.live("succeeds once the recorder is ready, and stop lets it finish its file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -44,8 +45,9 @@ describe("startRecorder", () => {
   it.live("fails when a tool is not installed", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // setpriv starts, then can't run it: the recorder never writes its file.
       const failure = yield* Effect.flip(
-        startRecorder(spawner, "kladd-no-such-tool", [], Effect.succeed(true), "5 seconds"),
+        startRecorder(spawner, "kladd-no-such-tool", [], Effect.succeed(false), "5 seconds"),
       );
       assert.include(failure, "kladd-no-such-tool");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

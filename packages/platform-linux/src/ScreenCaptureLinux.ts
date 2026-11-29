@@ -23,6 +23,7 @@ export const mainOutput = request("j/monitors").pipe(
 /**
  * gpu-screen-recorder's arguments for the main monitor into `file`, without sound: as on macOS,
  * fit into 1920×1200 at 30 fps, H.264 at 4 Mbit/s with a keyframe every 2 s so any `t` decodes fast.
+ * Fragmented at every keyframe, so a file cut off by a crash still plays up to its last 2 s.
  */
 export const videoArgs = (output: string | null, file: string): ReadonlyArray<string> => [
   "-w",
@@ -43,6 +44,9 @@ export const videoArgs = (output: string | null, file: string): ReadonlyArray<st
   "2",
   "-cursor",
   "yes",
+  // delay_moov: the first frame's timestamp isn't 0, which an empty moov can't say.
+  "-ffmpeg-opts",
+  "movflags=frag_keyframe+empty_moov+delay_moov",
   "-o",
   file,
 ];
