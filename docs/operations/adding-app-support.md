@@ -1,6 +1,6 @@
 # Adding support for an app
 
-An app adapter tells the logging overlay what the student is writing in, in one app: the `WritingTarget` its header shows. The overlay itself always grows out of the pill. Adapters are pure: they read a `FocusSnapshot` and never call the OS.
+An app adapter tells the logging overlay what the student is writing in, in one app: the `WritingTarget` its header shows. The overlay itself always grows out of the pill's capsule. Adapters are pure: they read a `FocusSnapshot` and never call the OS.
 
 1. Add `packages/adapters/src/apps/<App>.ts`. Copy `OneNote.ts`. Every file there is loaded automatically. An adapter is its bundle ids and a `target`:
    ```ts

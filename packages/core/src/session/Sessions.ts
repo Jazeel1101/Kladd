@@ -66,7 +66,7 @@ const autoEndCheck = Duration.minutes(1);
  * Use case: start and end work sessions (GLOSSARY: "økt"), and finish their logging. The pill has a
  * state for each: no open session (start one), an active one (screenshots and clips go into its
  * folder through Screenshots and Clips), and an ended one (logging mode, GLOSSARY: "loggemodus").
- * Ending opens the logging overlay; the pill's checkmark then marks the session logged. A session
+ * Ending opens the logging overlay; the pill's Done then marks the session logged. A session
  * that ends holding nothing (isEmptySession) is discarded instead: its folder goes, and the pill
  * is idle again.
  * The session folder is the only record of a session, so an open session survives quitting: an
@@ -97,7 +97,7 @@ export class Sessions extends Context.Service<
      * Succeeds with the ended session, or none when it held nothing and was discarded.
      */
     readonly end: Effect.Effect<Option.Option<Session>, NoActiveSession>;
-    /** The pill's checkmark: the ended session's log is written. Closes the logging overlay. */
+    /** The pill's Done: the ended session's log is written. Closes the logging overlay. */
     readonly finishLogging: Effect.Effect<Session, NoEndedSession>;
     /** The open session: active, or ended and waiting for its log. */
     readonly current: Effect.Effect<Option.Option<Session>>;

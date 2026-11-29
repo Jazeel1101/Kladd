@@ -7,11 +7,11 @@ const panel = { width: 416 - 2 * overlayMargin, height: 596 - 2 * overlayMargin 
 const m = overlayMargin;
 
 describe("neck", () => {
-  it("flares from the notch's span into the panel's side, as round as the notch", () => {
+  it("flares from the capsule's span into the panel's side, as round as the capsule", () => {
     const { d, transform } = neck({ side: "left", start: 200, end: 330 }, window);
     assert.strictEqual(
       d,
-      `M${m + 2} 180 L${m} 180 A20 20 0 0 1 ${m - 20} 200 L${m - 20} 330 A20 20 0 0 1 ${m} 350 L${m + 2} 350 Z`,
+      `M${m + 2} 182 L${m} 182 A18 18 0 0 1 ${m - 18} 200 L${m - 18} 330 A18 18 0 0 1 ${m} 348 L${m + 2} 348 Z`,
     );
     assert.strictEqual(transform, "matrix(1 0 0 1 0 0)");
   });
@@ -30,7 +30,7 @@ describe("neck", () => {
 });
 
 describe("growOrigin", () => {
-  it("grows the panel from the middle of the notch, on the join's side", () => {
+  it("grows the panel from the middle of the capsule, on the join's side", () => {
     const join = { start: m + 100, end: m + 230 };
     assert.strictEqual(growOrigin({ side: "left", ...join }, panel), "0px 165px");
     assert.strictEqual(growOrigin({ side: "right", ...join }, panel), `${panel.width}px 165px`);

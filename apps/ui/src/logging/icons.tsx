@@ -1,4 +1,4 @@
-/** Icons of the logging overlay, and its sparkles, which the pill's star shares. */
+/** Icons of the logging overlay, and its sparkles, which the pill's Summary button shares. */
 
 /** A four-pointed star centred at (x, y), `r` from its centre to each point. */
 const star = (x: number, y: number, r: number) => {
@@ -7,7 +7,7 @@ const star = (x: number, y: number, r: number) => {
 };
 const sparkles = [star(6.25, 9.25, 5.75), star(12.5, 3.25, 2.5), star(12.75, 12.75, 1.75)].join("");
 
-/** The session's summary, on the pill's star. */
+/** The session's summary, on the pill's Summary button. */
 export const SparklesIcon = ({ size = 16 }: { readonly size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden>
     <path d={sparkles} fill="currentColor" />

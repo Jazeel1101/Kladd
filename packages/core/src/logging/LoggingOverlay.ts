@@ -31,7 +31,7 @@ const sameTarget = (a: WritingTarget, b: WritingTarget) =>
 /**
  * Use case: grow the logging overlay out of the pill, and tell its UI what the user is writing in.
  * While it is open, it follows that app, so the writing target changes with the page, and it moves
- * with the pill. The pill's star opens and closes it; its gear swaps the summary for the
+ * with the pill. The pill's Summary opens and closes it; its settings button swaps the summary for the
  * log's settings. How placement works: docs/internals/overlay-placement.md.
  */
 export class LoggingOverlay extends Context.Service<
@@ -42,11 +42,11 @@ export class LoggingOverlay extends Context.Service<
     /** Hides the overlay and stops following the app it was opened for. */
     readonly close: Effect.Effect<void>;
     /**
-     * The pill's star: opens the overlay on its summary, switches it back to the summary from the
+     * The pill's Summary: opens the overlay on its summary, switches it back to the summary from the
      * settings, or closes it.
      */
     readonly toggle: Effect.Effect<void>;
-    /** The pill's gear: swaps the open overlay between summary and settings, or opens it on settings. */
+    /** The pill's settings button: swaps the open overlay between summary and settings, or opens it on settings. */
     readonly toggleSettings: Effect.Effect<void>;
     /** The pill came to rest at `dock`, or started moving (null). An open overlay moves with it. */
     readonly pillAt: (dock: PillDock | null) => Effect.Effect<void>;

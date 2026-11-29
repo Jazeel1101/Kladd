@@ -53,34 +53,18 @@ interface WindowSpec {
  */
 const windowTable: Record<WindowKind, WindowSpec> = {
   pill: {
-    // Matches the notch's SVG canvas (apps/ui/src/pill/notchShape.ts): the notch plus room to pull
-    // it from the wall and for its screenshot tray. The UI moves it while the user drags the notch.
-    size: { width: 560, height: 560 },
+    // The capsule under the menu bar, top centre, and room below it for a landing screenshot and
+    // for the capsule to widen (apps/ui/src/pill/capsule.ts). Clicks pass through all but the capsule.
+    size: { width: 560, height: 240 },
     overlay: true,
     noShadow: true,
     clickThrough: true,
     onTop: true,
-    // Docked on the left screen edge, four fifths down, and kept inside the work area as the pill
-    // keeps it when it moves it (frameAt in apps/ui/src/pill/notchPlacement.ts): the pill reads its
-    // place from where the window starts.
+    // Read by the UI from where the window opens, so it never moves.
     position: (size, area) => ({
-      x: area.x,
-      y: Math.round(
-        Math.min(
-          Math.max(area.y + area.height * 0.8 - size.height / 2, area.y),
-          area.y + area.height - size.height,
-        ),
-      ),
+      x: area.x + Math.round((area.width - size.width) / 2),
+      y: area.y,
     }),
-  },
-  zones: {
-    // Drawn over the whole work area, beneath the pill; clicks always go through to the apps below.
-    size: { width: 0, height: 0 },
-    overlay: true,
-    noShadow: true,
-    clickThrough: true,
-    fill: true,
-    position: (_size, area) => area,
   },
   logging: {
     // A 2:3 panel, and room around it for the shadow the UI draws round the panel and its neck
@@ -279,13 +263,12 @@ export const OverlayWindowsLive = Layer.effect(
 );
 
 /**
- * Kladd's presence: the pill is shown at startup and stays. Its snap zones are loaded behind it, so
- * they show the moment the pill is first dragged.
+ * The pill is shown at startup and stays: it draws nothing without a session, and lets clicks
+ * through everywhere but the capsule.
  */
 export const PillLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const windows = yield* OverlayWindows;
     yield* windows.show("pill");
-    yield* windows.prepare("zones");
   }),
 );

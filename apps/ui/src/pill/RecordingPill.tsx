@@ -1,9 +1,17 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Button } from "@ui-sdk/react/button";
-import { elapsed, sessionState, type Session } from "@kladd/domain";
+import { screenshotUrl } from "@kladd/contract";
+import {
+  clock,
+  elapsed,
+  sessionState,
+  type Rect,
+  type ScreenshotFlight,
+  type Session,
+} from "@kladd/domain";
 import { DateTime, Duration } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/cn";
 import { liquidColor } from "../lib/liquid";
 import {
@@ -12,27 +20,28 @@ import {
   toggleLogSettingsAtom,
 } from "../logging/atoms";
 import { SparklesIcon } from "../logging/icons";
+import { screenshotTrayAtom } from "../screenshot/atoms";
 import {
+  clipAtom,
   endSessionAtom,
   finishLoggingAtom,
   sessionAtom,
-  startSessionAtom,
   takeScreenshotAtom,
+  toggleClipAtom,
 } from "../session/atoms";
-import { openMenuAtom } from "./atoms";
-import type { Orientation, Wall } from "./notchPlacement";
-import { attractRange, canvas, dropParts, dropPath, pillLength } from "./notchShape";
-import { panelBeside, panelFromWall, roundedPath, trayRects } from "./intake";
-import { useNotchDrag, workArea } from "./useNotchDrag";
-import { useScreenshotIntake } from "./useScreenshotIntake";
+import { useClickThrough } from "../windows/useClickThrough";
+import { openMenuAtom, setPillDockAtom, setScreenshotSlotAtom } from "./atoms";
+import { capsule, capsuleDock, capsuleSlot } from "./capsule";
 
-const formatElapsed = (duration: Duration.Duration): string => {
-  // Clamped: the first render after a start can read a clock from before it.
-  const seconds = Math.max(0, Math.floor(Duration.toSeconds(duration)));
-  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
-  const ss = String(seconds % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
-};
+/** How long the controls show after a session starts, so the student sees what they can do. */
+const reveal = Duration.seconds(3.5);
+/** How long the controls stay after the pointer leaves, so passing over the edge doesn't flicker. */
+const LINGER = 400;
+/** A beat with a landed screenshot under the capsule before it drops in. */
+const HOLD = 500;
+const DROP = 360;
+/** Room inside the capsule around its chips. */
+const inset = 4;
 
 /** Re-renders every second while `active`. */
 const useNow = (active: boolean): DateTime.Utc => {
@@ -46,92 +55,67 @@ const useNow = (active: boolean): DateTime.Utc => {
   return now;
 };
 
-type ShapeVars = CSSProperties & Record<`--${string}`, string>;
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const path = (d: string) => `path("${d}")`;
+/** The pill window on screen. Main opens it once and never moves it. */
+const windowRect = (): Rect => ({
+  x: window.screenX,
+  y: window.screenY,
+  width: window.innerWidth,
+  height: window.innerHeight,
+});
 
-/**
- * The resting shapes, read by the `.notch-drop` rules in styles.css: docked ones swell on hover and
- * squish on press; a floating pill stays as it is.
- */
-const restingVars = (docked: boolean, offset: number, along: number, length: number): ShapeVars => {
-  if (!docked) {
-    // Shaped as if out of every wall's reach, wherever it sits in the window.
-    const plain = path(dropPath({ gap: offset, length, top: along, shapeGap: attractRange }));
-    return { "--drop-rest": plain, "--drop-hover": plain, "--drop-press": plain };
-  }
-  return {
-    "--drop-rest": path(dropPath({ gap: 0, length, top: along })),
-    "--drop-hover": path(dropPath({ gap: 0, length, top: along, reach: 52 })),
-    "--drop-press": path(dropPath({ gap: 0, length, top: along, reach: 43 })),
-  };
-};
-
-const size = canvas.width;
-
-/** Turns the shape, drawn against a left wall, to face `wall`. */
-const faceWall: Record<Wall, string> = {
-  left: "matrix(1 0 0 1 0 0)",
-  right: `matrix(-1 0 0 1 ${size} 0)`,
-  top: "matrix(0 1 1 0 0 0)",
-  bottom: `matrix(0 -1 1 0 0 ${size})`,
-};
-/** The expand chevron points away from the wall, out into the screen. */
-const awayFrom: Record<Wall, number> = { left: 0, right: 180, top: 90, bottom: -90 };
-
-/**
- * Turns the notch a quarter when R switches it between column and row, about the pill's centre.
- * Column to row starts turned clockwise, so the first button comes from the top to the left. Corner
- * changes of layout need no animation: the pill's tilt follows its position there.
- */
-const useTurn = (turns: number, orientation: Orientation, origin: string) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const previous = useRef(turns);
-  useEffect(() => {
-    if (previous.current === turns) return;
-    previous.current = turns;
-    const element = ref.current;
-    if (element === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    element.style.transformOrigin = origin;
-    element.animate([{ rotate: orientation === "row" ? "90deg" : "-90deg" }, { rotate: "0deg" }], {
-      duration: 150,
-      easing: "ease-out",
-    });
-  }, [turns, orientation, origin]);
-  return ref;
-};
-
-const NotchButton = ({
+const Chip = ({
   label,
+  title,
   onClick,
-  className,
+  tone = "plain",
   children,
 }: {
   readonly label: string;
-  readonly onClick?: () => void;
-  readonly className?: string;
+  readonly title?: string;
+  readonly onClick: () => void;
+  readonly tone?: "plain" | "primary" | "on";
   readonly children: ReactNode;
 }) => (
   <Button
     aria-label={label}
-    title={label}
-    data-notch-hit
-    {...(onClick === undefined ? {} : { onClick })}
+    title={title ?? label}
+    onClick={onClick}
     className={cn(
-      "pointer-events-auto grid size-8 place-items-center rounded-full border-0 bg-transparent p-0 text-neutral-400",
-      "transition-[background-color,color,scale] duration-150 ease-out",
-      "hover:bg-white/10 hover:text-white active:scale-90",
+      "flex h-7 shrink-0 items-center gap-1.5 rounded-full border-0 px-3 text-[12.5px] font-medium whitespace-nowrap",
+      "transition-[background-color,color,scale] duration-150 ease-out active:scale-95",
       "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/40",
-      className,
+      tone === "primary"
+        ? "bg-blue-500 text-white hover:bg-blue-400"
+        : tone === "on"
+          ? "bg-white/15 text-white hover:bg-white/20"
+          : "bg-transparent text-zinc-300 hover:bg-white/10 hover:text-white",
     )}
   >
     {children}
   </Button>
 );
 
+const Divider = () => <span className="mx-1 h-4 w-px shrink-0 bg-white/15" aria-hidden />;
+
+/** The red dot and running time that lead the capsule while a session records. */
+const Lead = ({ time, live }: { readonly time: string; readonly live: boolean }) => (
+  <span className="flex h-7 shrink-0 items-center gap-2 pr-2 pl-2.5 text-[12.5px] font-semibold text-zinc-100 tabular-nums">
+    <span
+      className={cn(
+        "size-2 rounded-full bg-red-500",
+        live && "animate-pulse shadow-[0_0_8px_2px_rgb(239_68_68/0.7)]",
+      )}
+      aria-hidden
+    />
+    {time}
+  </span>
+);
+
 const icon = {
-  width: 16,
-  height: 16,
+  width: 14,
+  height: 14,
   viewBox: "0 0 16 16",
   fill: "none",
   stroke: "currentColor",
@@ -141,377 +125,314 @@ const icon = {
   "aria-hidden": true,
 } as const;
 
-/** Slide the settings panel out of the notch. Points `angle` degrees from pointing right. */
-const ExpandIcon = ({ angle }: { readonly angle: number }) => (
-  <svg
-    {...icon}
-    className="transition-[rotate] duration-200 ease-out"
-    style={{ rotate: `${angle}deg` }}
-  >
-    <path d="M6.5 4 10.5 8l-4 4" />
-  </svg>
-);
-
-/** A viewfinder: corners around a dot. */
-const ScreenshotIcon = () => (
+/** A pen: hold ⇧ to draw during a clip. */
+const PenIcon = () => (
   <svg {...icon}>
-    <path d="M2.75 5.5V4.25c0-.83.67-1.5 1.5-1.5H5.5M10.5 2.75h1.25c.83 0 1.5.67 1.5 1.5V5.5M13.25 10.5v1.25c0 .83-.67 1.5-1.5 1.5H10.5M5.5 13.25H4.25c-.83 0-1.5-.67-1.5-1.5V10.5" />
-    <circle cx="8" cy="8" r="1.75" fill="currentColor" stroke="none" />
+    <path d="M10.5 3.5l2 2L6 12l-2.75.75L4 10z" />
   </svg>
 );
 
-/** A cog: the log's settings, in the logging overlay. */
+/** A cog: the log's settings. */
 const GearIcon = () => (
-  <svg {...icon} strokeWidth={1}>
-    <path
-      fill="currentColor"
-      fillRule="evenodd"
-      d="M13.36 6.36 15.07 6.63 15.07 9.37 13.36 9.64 12.94 10.63 13.97 12.03 12.03 13.97 10.63 12.94 9.64 13.36 9.37 15.07 6.63 15.07 6.36 13.36 5.37 12.94 3.97 13.97 2.03 12.03 3.06 10.63 2.64 9.64 0.93 9.37 0.93 6.63 2.64 6.36 3.06 5.37 2.03 3.97 3.97 2.03 5.37 3.06 6.36 2.64 6.63 0.93 9.37 0.93 9.64 2.64 10.63 3.06 12.03 2.03 13.97 3.97 12.94 5.37ZM10.3 8a2.3 2.3 0 1 0 -4.6 0a2.3 2.3 0 1 0 4.6 0Z"
-    />
-  </svg>
-);
-
-/** A checkmark: the log is written. */
-const DoneIcon = () => (
   <svg {...icon}>
-    <path d="m3.5 8.5 3 3 6-7" />
+    <circle cx="8" cy="8" r="2" />
+    <path d="M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.4 3.6l-1.06 1.06M4.66 11.34 3.6 12.4M12.4 12.4l-1.06-1.06M4.66 4.66 3.6 3.6" />
   </svg>
-);
-
-/** Static: a ring to start a session, a lit red dot to end the one recording. */
-const RecordIndicator = ({ recording }: { readonly recording: boolean }) => (
-  <span
-    className={cn(
-      "grid size-4 place-items-center rounded-full transition-[box-shadow,border-color] duration-200",
-      recording
-        ? "border-0 shadow-[0_0_0_3px_rgb(239_68_68/0.22),0_0_10px_rgb(239_68_68/0.55)]"
-        : "border-[1.5px] border-current",
-    )}
-  >
-    <span
-      className={cn(
-        "rounded-full transition-[width,height,background-color] duration-200",
-        recording ? "size-3 bg-red-500" : "size-1.5 bg-current",
-      )}
-    />
-  </span>
 );
 
 /**
- * The pill's buttons for the open session (domain sessionState), after the settings chevron: none,
- * so the ring starts one; active, so take screenshots, or end it with the lit red dot. Ended
- * (logging mode, GLOSSARY: "loggemodus"), they are the only ones, as the gear holds the log's
- * settings: the gear, the logging overlay's star, and done. The overlay has no close button: the
- * star opens and closes it, and the checkmark closes it for good. Clips are taken with ⌥⇧C and the
- * menu.
+ * What the capsule shows, from the session and its clip. Hidden without a session; while it
+ * records, only the red dot and time unless the pointer is on it, it has just started, or a
+ * screenshot drops in; the whole clip with its controls; logging mode at its fixed width.
  */
-const SessionButtons = ({ session }: { readonly session: Session | null }) => {
-  const state = session === null ? null : sessionState(session);
-  const now = useNow(state === "active");
-  const start = useAtomSet(startSessionAtom);
-  const end = useAtomSet(endSessionAtom);
-  const finishLogging = useAtomSet(finishLoggingAtom);
-  const screenshot = useAtomSet(takeScreenshotAtom);
-  const toggleOverlay = useAtomSet(toggleLoggingOverlayAtom);
-  const toggleSettings = useAtomSet(toggleLogSettingsAtom);
-  const overlayNow = useAtomValue(loggingOverlayAtom);
-  const overlay = AsyncResult.isSuccess(overlayNow) ? overlayNow.value : null;
-  const run = (action: (options: { payload: undefined }) => void) => () =>
-    action({ payload: undefined });
+type View = "hidden" | "compact" | "controls" | "clip" | "logging";
 
-  if (session === null || state === "logged") {
-    return (
-      <NotchButton label="Start session" className="size-9" onClick={run(start)}>
-        <RecordIndicator recording={false} />
-      </NotchButton>
-    );
-  }
-  if (state === "ended") {
-    const showing = (panel: "summary" | "settings") =>
-      overlay?.open === true && overlay.panel === panel && "text-white";
-    return (
-      <>
-        <NotchButton
-          label="Log settings"
-          className={cn(showing("settings"))}
-          onClick={run(toggleSettings)}
-        >
-          <GearIcon />
-        </NotchButton>
-        <NotchButton
-          label={overlay?.open === true ? "Hide summary" : "Show summary"}
-          className={cn(showing("summary"))}
-          onClick={run(toggleOverlay)}
-        >
-          <SparklesIcon />
-        </NotchButton>
-        <NotchButton label="Done logging" onClick={run(finishLogging)}>
-          <DoneIcon />
-        </NotchButton>
-      </>
-    );
-  }
-  return (
-    <>
-      <NotchButton label="Take screenshot (⌃⇧C)" onClick={run(screenshot)}>
-        <ScreenshotIcon />
-      </NotchButton>
-      <NotchButton
-        label={`End session (${formatElapsed(elapsed(session, now))})`}
-        className="size-9 text-red-500 hover:text-red-400"
-        onClick={run(end)}
-      >
-        <RecordIndicator recording />
-      </NotchButton>
-    </>
-  );
+const viewOf = (
+  session: Session | null,
+  clipping: boolean,
+  now: DateTime.Utc,
+  open: boolean,
+): View => {
+  const state = session === null ? null : sessionState(session);
+  if (session === null || state === "logged") return "hidden";
+  if (state === "ended") return "logging";
+  if (clipping) return "clip";
+  const fresh = Duration.isLessThan(elapsed(session, now), reveal);
+  return open || fresh ? "controls" : "compact";
 };
 
 /**
- * The settings panel (src/pill/intake.ts) slides out when the chevron is clicked, and back when it
- * is clicked again: out of the wall, pushing a docked pill off it, or out of a floating pill as its
- * tray. It slides shut when a screenshot comes in, and stays shut until it has landed, and in
- * logging mode, which has no chevron. The pill stays put while it is out: its drag
- * would start from the wall, and would lose the panel it was grabbed by.
+ * A landed ⌃⇧C screenshot: where the flight window left it, under the capsule, which the pill draws
+ * in its place (main hides the flight window a moment later, `Screenshots.land`), holds a beat,
+ * then drops into the capsule.
  */
-const useSettingsPanel = (keptShut: boolean) => {
-  const [still] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const [panel, setPanel] = useState<"open" | "closing" | null>(null);
-  const close = () => setPanel((now) => (now === "open" ? (still ? null : "closing") : now));
-  if (keptShut && panel === "open") setPanel(still ? null : "closing");
+const useLanding = () => {
+  const tray = useAtomValue(screenshotTrayAtom);
+  const flying = AsyncResult.isSuccess(tray) ? tray.value.flying : null;
+  const [flight, setFlight] = useState<ScreenshotFlight | null>(null);
+  const [phase, setPhase] = useState<"flying" | "landed" | "dropping" | null>(null);
+  if (flying !== null && flying.screenshot.id !== flight?.screenshot.id) {
+    setFlight(flying);
+    setPhase(reducedMotion() ? null : "flying");
+  } else if (flying === null && phase === "flying") {
+    setPhase("landed");
+  }
+
+  const url = flight === null ? null : screenshotUrl(flight.screenshot);
+  // Decoded while it flies, so it shows the moment it lands.
+  useEffect(() => {
+    if (url === null) return;
+    const preload = new Image();
+    preload.src = url;
+    preload.decode().then(
+      () => {},
+      () => {},
+    );
+  }, [url]);
+
+  useEffect(() => {
+    if (phase === "landed") {
+      const timer = setTimeout(() => setPhase("dropping"), HOLD);
+      return () => clearTimeout(timer);
+    }
+    if (phase === "dropping") {
+      const timer = setTimeout(() => setPhase(null), DROP);
+      return () => clearTimeout(timer);
+    }
+  }, [phase]);
+
+  const to = flight?.to;
+  const shown = phase === "landed" || phase === "dropping";
   return {
-    panel,
-    // Not while a screenshot comes in: the panel would mount already closing, with nothing to shut.
-    toggle: () => (panel === "open" ? close() : !keptShut && setPanel("open")),
-    shut: () => setPanel((now) => (now === "closing" ? null : now)),
+    busy: phase !== null,
+    /** The screenshot that just landed, for the capsule to light up as it takes it. */
+    landed: phase === "landed" ? (flight?.screenshot.id ?? null) : null,
+    image:
+      !shown || to === undefined || url === null
+        ? null
+        : {
+            url,
+            dropping: phase === "dropping",
+            rect: { ...to, x: to.x - window.screenX, y: to.y - window.screenY },
+          },
   };
 };
 
 /**
- * RecordingPill: Kladd's only presence, a notch of liquid docked on a screen edge (a column on the
- * sides, a row on the bottom) or floating. Holds the settings panel and the session's buttons
- * (SessionButtons), and opens to take in a screenshot (src/pill/intake.ts). Drag it to move it:
- * it is a plain pill in the open, an edge pulls it in when it comes close, and a ghost shows where
- * it will dock. Right-click opens the menu.
+ * RecordingPill (GLOSSARY: "pille"): a capsule under the menu bar, top centre, in the spirit of
+ * Scrawl's. Nothing shows without a session. While one records it is a red dot and the running time,
+ * and widens into Screenshot, Clip and End when the pointer is on it. A clip shows its own time, the
+ * ⇧ ink hint and Finish. Ended, it holds the log's buttons, and the logging overlay grows down out
+ * of it. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
+ * same as the menu bar item's.
  */
 export const RecordingPill = () => {
   const opened = useAtomValue(sessionAtom);
+  const clipNow = useAtomValue(clipAtom);
   const overlayNow = useAtomValue(loggingOverlayAtom);
-  const openMenu = useAtomSet(openMenuAtom);
   const session = AsyncResult.isSuccess(opened) ? opened.value : null;
-  const state = session === null ? null : sessionState(session);
-  const idle = state === null || state === "logged";
-  // Logging mode has no settings chevron: the gear holds the log's settings, and a panel pushing
-  // the pill off the wall would tear it from the logging overlay.
-  const logging = state === "ended";
-  // Joined to the logging overlay, the notch and the overlay's panel are one shape, which the
-  // overlay shades; the notch's own shadow would fall across the join.
-  const joined =
-    AsyncResult.isSuccess(overlayNow) && overlayNow.value.open && overlayNow.value.join !== null;
-  const { frame, moving, liquid, turns, handlers } = useNotchDrag(pillLength(idle ? 2 : 3));
-  const { box, drawWall, orientation } = frame;
+  const clipStart = AsyncResult.isSuccess(clipNow) ? clipNow.value : null;
+  const overlay = AsyncResult.isSuccess(overlayNow) ? overlayNow.value : null;
+  const active = session !== null && sessionState(session) === "active";
+  const now = useNow(active);
 
-  const intake = useScreenshotIntake(frame);
-  const settings = useSettingsPanel(intake.landing !== null || logging);
-  const fromWall =
-    settings.panel !== null && frame.wall !== null
-      ? panelFromWall({ ...frame, wall: frame.wall })
-      : null;
-  const beside =
-    settings.panel !== null && fromWall === null ? panelBeside(frame, workArea()) : null;
-  const besideTray = beside === null ? null : trayRects(frame, beside);
-  const panelVars: ShapeVars | null =
-    fromWall !== null
-      ? { "--tray-shut": path(fromWall.shut), "--tray-open": path(fromWall.open) }
-      : besideTray !== null
-        ? {
-            "--tray-shut": path(roundedPath(besideTray.shut)),
-            "--tray-open": path(roundedPath(besideTray.open)),
-          }
-        : null;
-  const content = fromWall?.content ?? beside;
-  const push = settings.panel === "open" && fromWall !== null ? fromWall.push : { x: 0, y: 0 };
-  const pushed = cn("notch-push", settings.panel === "closing" && "shutting");
-  const pushStyle = { translate: `${push.x}px ${push.y}px` };
-  const resting = useMemo(
-    () => restingVars(frame.wall !== null, frame.offset, frame.along, frame.length),
-    [frame.wall, frame.offset, frame.along, frame.length],
-  );
-  const tray = intake.landing === null ? null : trayRects(frame, intake.landing);
-  const trayVars: ShapeVars | null =
-    tray === null
-      ? null
-      : {
-          "--tray-shut": path(roundedPath(tray.shut)),
-          "--tray-open": path(roundedPath(tray.open)),
-        };
-  // While it moves, the wall's liquid and the pill are drawn apart: in a corner the pill tilts and
-  // the wall's liquid doesn't, and once the pill leaves the wall only the pill follows it.
-  const parts = dropParts({
-    gap: frame.offset,
-    length: frame.length,
-    top: frame.along,
-    shapeGap: liquid.shapeGap,
-    lean: liquid.attached,
-  });
-  const live = path(parts.body);
-  const liveWall = moving && liquid.attached ? parts.wall : null;
-  const pillCenter = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  const tilted = `rotate(${frame.tilt} ${pillCenter.x} ${pillCenter.y}) ${faceWall[drawWall]}`;
-  const { residue } = liquid;
-  const shapeVars: ShapeVars = moving ? { ...resting, "--drop-live": live } : resting;
-  const turn = useTurn(turns, orientation, `${pillCenter.x}px ${pillCenter.y}px`);
+  const openMenu = useAtomSet(openMenuAtom);
+  const setDock = useAtomSet(setPillDockAtom);
+  const setSlot = useAtomSet(setScreenshotSlotAtom);
+  const end = useAtomSet(endSessionAtom);
+  const finishLogging = useAtomSet(finishLoggingAtom);
+  const screenshot = useAtomSet(takeScreenshotAtom);
+  const toggleClip = useAtomSet(toggleClipAtom);
+  const toggleOverlay = useAtomSet(toggleLoggingOverlayAtom);
+  const toggleSettings = useAtomSet(toggleLogSettingsAtom);
+  const run = (action: (options: { payload: undefined }) => void) => () =>
+    action({ payload: undefined });
 
+  useClickThrough("pill");
+  useEffect(() => {
+    const at = windowRect();
+    setDock({ payload: { dock: capsuleDock(at) } });
+    setSlot({ payload: { slot: capsuleSlot(at) } });
+  }, [setDock, setSlot]);
+
+  const [hovered, setHovered] = useState(false);
+  const linger = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hover = (on: boolean) => {
+    clearTimeout(linger.current);
+    if (on) setHovered(true);
+    else linger.current = setTimeout(() => setHovered(false), LINGER);
+  };
+
+  const shell = useRef<HTMLDivElement>(null);
+  const landing = useLanding();
+  // The capsule glows once as it takes a screenshot in.
+  useEffect(() => {
+    if (landing.landed === null || reducedMotion()) return;
+    shell.current?.animate(
+      [
+        { boxShadow: "0 0 0 0 rgb(255 255 255 / 0)" },
+        { boxShadow: "0 0 18px 4px rgb(255 255 255 / 0.55)", offset: 0.2 },
+        { boxShadow: "0 0 0 0 rgb(255 255 255 / 0)" },
+      ],
+      { duration: 700, delay: HOLD, easing: "ease-out" },
+    );
+  }, [landing.landed]);
+
+  const view = viewOf(session, clipStart !== null, now, hovered || landing.busy);
+  const time = session === null ? "" : clock(elapsed(session, now));
+
+  // The capsule springs to the width of what it holds; logging mode is fixed, for the overlay's neck.
+  const content = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>(capsule.height);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (element === null) return;
+    const measure = () =>
+      setWidth(
+        view === "logging"
+          ? capsule.loggingWidth
+          : Math.max(capsule.height - 2, element.offsetWidth + 2 * inset + 2),
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [view]);
+
+  const showing = (panel: "summary" | "settings") =>
+    overlay?.open === true && overlay.panel === panel;
+  const body: Record<View, ReactNode> = {
+    hidden: null,
+    compact: <Lead time={time} live={false} />,
+    controls: (
+      <>
+        <Lead time={time} live={false} />
+        <Divider />
+        <Chip label="Screenshot" title="Take screenshot (⌃⇧C)" onClick={run(screenshot)}>
+          Screenshot
+        </Chip>
+        <Chip label="Clip" title="Record a clip with your voice (⌥⇧C)" onClick={run(toggleClip)}>
+          Clip
+        </Chip>
+        <Chip label="End session" onClick={run(end)}>
+          End
+        </Chip>
+      </>
+    ),
+    clip: (
+      <>
+        <Lead time={clipStart === null ? "0:00" : clock(DateTime.distance(clipStart, now))} live />
+        <Divider />
+        <span className="flex h-7 shrink-0 items-center gap-1.5 px-2 text-[12.5px] text-zinc-400">
+          <PenIcon />
+          Hold ⇧ to draw
+        </span>
+        <Chip
+          label="Finish clip"
+          title="Finish the clip (⌥⇧C)"
+          tone="primary"
+          onClick={run(toggleClip)}
+        >
+          Finish
+        </Chip>
+      </>
+    ),
+    logging: (
+      <>
+        <span className="flex h-7 shrink-0 items-center gap-2 pr-1 pl-2.5 text-[12.5px] font-semibold text-zinc-100 tabular-nums">
+          <span className="size-2 rounded-full bg-zinc-500" aria-hidden />
+          {time}
+        </span>
+        <Divider />
+        <Chip
+          label={showing("summary") ? "Hide summary" : "Show summary"}
+          tone={showing("summary") ? "on" : "plain"}
+          onClick={run(toggleOverlay)}
+        >
+          <SparklesIcon size={14} />
+          Summary
+        </Chip>
+        <Chip
+          label="Log settings"
+          tone={showing("settings") ? "on" : "plain"}
+          onClick={run(toggleSettings)}
+        >
+          <GearIcon />
+        </Chip>
+        <span className="flex-1" />
+        <Chip label="Done logging" tone="primary" onClick={run(finishLogging)}>
+          Done
+        </Chip>
+      </>
+    ),
+  };
+
+  const hidden = view === "hidden";
+  const joined = view === "logging" && overlay?.open === true && overlay.join !== null;
   return (
     <div
-      className={cn(
-        "notch pointer-events-none relative h-screen w-screen touch-none select-none",
-        moving && "live",
-        intake.closing && "closing",
-      )}
-      {...handlers}
-      {...(settings.panel === null ? {} : { onPointerDown: undefined })}
+      className="pointer-events-none relative h-screen w-screen select-none"
       onContextMenu={(event) => {
         event.preventDefault();
         openMenu({ payload: undefined });
       }}
     >
-      {/*
-        Liquid a wall let go of: it stays put on screen and sinks back into the wall. Outside the
-        turn, so it never swings round with the pill.
-      */}
-      {residue !== null && (
-        <svg
-          className="absolute inset-0 overflow-visible"
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          aria-hidden
-        >
-          <g
-            filter="url(#drop-shadow)"
-            transform={`translate(${residue.offset.x} ${residue.offset.y})`}
-          >
-            <path
-              transform={`${faceWall[residue.wall]} translate(0 ${residue.mid}) scale(${residue.scale} ${0.6 + 0.4 * residue.scale}) translate(0 ${-residue.mid})`}
-              d={residue.path}
-              fill={liquidColor}
-            />
-          </g>
-        </svg>
-      )}
-      <div ref={turn} className="absolute inset-0">
-        <svg
-          className="absolute inset-0 overflow-visible"
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          style={shapeVars}
-          aria-hidden
-        >
-          <defs>
-            <filter id="drop-shadow" x="-50%" y="-50%" width="200%" height="200%">
-              <feDropShadow
-                dx="0"
-                dy="3"
-                stdDeviation="3.5"
-                floodColor="#000"
-                floodOpacity="0.32"
-              />
-            </filter>
-            {trayVars !== null && (
-              <clipPath id="tray-clip">
-                <path className={cn("notch-tray", intake.open && "open")} style={trayVars} />
-              </clipPath>
-            )}
-          </defs>
-          {/* The shadow sits outside the turn, so it always falls down the screen. */}
-          <g filter={joined ? undefined : "url(#drop-shadow)"}>
-            {liveWall !== null && (
-              <path transform={faceWall[drawWall]} d={liveWall} fill={liquidColor} />
-            )}
-            {panelVars !== null && (
-              <path
-                className={cn(
-                  "notch-tray pointer-events-auto",
-                  settings.panel === "open" && "open",
-                  settings.panel === "closing" && "shutting",
-                )}
-                data-notch-hit
-                style={panelVars}
-                {...(fromWall === null ? {} : { transform: faceWall[drawWall] })}
-                fill={liquidColor}
-                onTransitionEnd={(event) => {
-                  if (event.propertyName === "d") settings.shut();
-                }}
-              />
-            )}
-            <g className={pushed} style={pushStyle}>
-              <path
-                className="notch-drop pointer-events-auto"
-                data-notch-hit
-                transform={tilted}
-                fill={liquidColor}
-              />
-            </g>
-            {trayVars !== null && (
-              <path
-                className={cn("notch-tray", intake.open && "open")}
-                style={trayVars}
-                fill={liquidColor}
-                onTransitionEnd={intake.shut}
-              />
-            )}
-          </g>
-          {/* In the tray: it shows only what the tray covers, so the tray hides it as it shuts. */}
-          {intake.image !== null && (
-            <image {...intake.image} preserveAspectRatio="none" clipPath="url(#tray-clip)" />
-          )}
-        </svg>
-
-        {content !== null && (
-          <div
-            data-notch-hit
-            className={cn(
-              "pointer-events-auto absolute grid place-items-center text-sm text-neutral-400",
-              settings.panel === "open"
-                ? "opacity-100 transition-opacity delay-150 duration-200 starting:opacity-0"
-                : "opacity-0 transition-opacity duration-100",
-            )}
-            style={{
-              left: content.x,
-              top: content.y,
-              width: content.width,
-              height: content.height,
-            }}
-          >
-            Trolled, no settings yet
-          </div>
-        )}
-        <div
+      {landing.image !== null && (
+        <img
+          alt=""
+          src={landing.image.url}
+          draggable={false}
           className={cn(
-            "absolute flex items-center justify-center gap-1",
-            orientation === "column" ? "flex-col" : "flex-row",
-            pushed,
+            "absolute rounded-lg shadow-[0_8px_24px_rgb(0_0_0/0.35)]",
+            "transition-[translate,scale,opacity] ease-[cubic-bezier(0.32,0.72,0,1)]",
+            landing.image.dropping && "opacity-0",
           )}
           style={{
-            ...pushStyle,
-            left: Math.min(Math.max(box.left, 0), size - box.width),
-            top: Math.min(Math.max(box.top, 0), size - box.height),
-            width: box.width,
-            height: box.height,
-            rotate: `${frame.tilt}deg`,
+            left: landing.image.rect.x,
+            top: landing.image.rect.y,
+            width: landing.image.rect.width,
+            height: landing.image.rect.height,
+            transitionDuration: `${DROP}ms`,
+            transformOrigin: "top center",
+            ...(landing.image.dropping
+              ? {
+                  translate: `0 ${capsule.top + capsule.height / 2 - landing.image.rect.y}px`,
+                  scale: "0.08",
+                }
+              : {}),
           }}
-        >
-          {!logging && (
-            <NotchButton
-              label={settings.panel === "open" ? "Close settings" : "Settings"}
-              onClick={settings.toggle}
-            >
-              <ExpandIcon angle={awayFrom[drawWall] + (settings.panel === "open" ? 180 : 0)} />
-            </NotchButton>
+        />
+      )}
+      <div
+        ref={shell}
+        data-hit={hidden ? undefined : true}
+        aria-hidden={hidden}
+        onPointerEnter={() => hover(true)}
+        onPointerLeave={() => hover(false)}
+        className={cn(
+          "absolute left-1/2 flex -translate-x-1/2 items-center overflow-hidden border border-white/10",
+          "transition-[width,opacity,scale,filter] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)]",
+          joined ? "shadow-none" : "shadow-[0_6px_18px_rgb(0_0_0/0.35)]",
+          hidden ? "pointer-events-none scale-[0.94] opacity-0 blur-[4px]" : "pointer-events-auto",
+        )}
+        style={{
+          top: capsule.top,
+          height: capsule.height,
+          width,
+          borderRadius: capsule.radius,
+          background: liquidColor,
+          padding: inset,
+        }}
+      >
+        <div
+          ref={content}
+          key={view}
+          className={cn(
+            "flex h-full shrink-0 items-center gap-0.5 transition-opacity duration-200 starting:opacity-0",
+            view === "logging" ? "w-full" : "w-max",
           )}
-          <SessionButtons session={session} />
+        >
+          {body[view]}
         </div>
       </div>
     </div>

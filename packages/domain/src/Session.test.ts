@@ -4,6 +4,7 @@ import {
   Session,
   SessionId,
   autoEndAt,
+  clock,
   elapsed,
   endSession,
   logSession,
@@ -18,6 +19,18 @@ const session = new Session({
   startedAt: at("2026-01-01T08:00:00Z"),
   endedAt: null,
   loggedAt: null,
+});
+
+describe("clock", () => {
+  it("shows minutes and seconds, and hours once there are any", () => {
+    assert.strictEqual(clock(Duration.seconds(7)), "0:07");
+    assert.strictEqual(clock(Duration.seconds(12 * 60 + 34)), "12:34");
+    assert.strictEqual(clock(Duration.seconds(3600 + 2 * 60 + 3)), "1:02:03");
+  });
+
+  it("shows time from before a start as 0:00", () => {
+    assert.strictEqual(clock(Duration.millis(-1500)), "0:00");
+  });
 });
 
 describe("elapsed", () => {
