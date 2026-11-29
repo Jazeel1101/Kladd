@@ -5,6 +5,7 @@ export * from "./ports/AppAdapters";
 export * from "./ports/ClipCapture";
 export * from "./ports/FocusTracker";
 export * from "./ports/Ids";
+export * from "./ports/InkCanvas";
 export * from "./ports/OverlayWindows";
 export * from "./ports/ScreenCapture";
 export * from "./ports/SessionCapture";

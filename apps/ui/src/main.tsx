@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { StrictMode, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { ExpandedView } from "./expanded/ExpandedView";
+import { InkCanvas } from "./ink/InkCanvas";
 import { LoggingOverlay } from "./logging/LoggingOverlay";
 import { RecordingPill } from "./pill/RecordingPill";
 import { ScreenshotFlight } from "./screenshot/ScreenshotFlight";
@@ -17,6 +18,7 @@ const windows: Record<WindowKind, ComponentType> = {
   expanded: ExpandedView,
   settings: Settings,
   flight: ScreenshotFlight,
+  ink: InkCanvas,
 };
 
 const kind = window.location.hash.slice(1);

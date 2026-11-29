@@ -1,5 +1,6 @@
 export * from "./AppAdapter";
 export * from "./Focus";
+export * from "./Ink";
 export * from "./LoggingOverlay";
 export * from "./Overview";
 export * from "./PastSession";

@@ -1,5 +1,12 @@
 import { KladdRpcs } from "@kladd/contract";
-import { Clips, LoggingOverlay, OverlayWindows, Screenshots, Sessions } from "@kladd/core";
+import {
+  Clips,
+  InkCanvas,
+  LoggingOverlay,
+  OverlayWindows,
+  Screenshots,
+  Sessions,
+} from "@kladd/core";
 import { Effect, Option, Stream } from "effect";
 import { PillActions } from "../pillActions";
 import { PillMenu } from "../pillMenu";
@@ -15,6 +22,7 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
     const logging = yield* LoggingOverlay;
     const windows = yield* OverlayWindows;
     const screenshots = yield* Screenshots;
+    const ink = yield* InkCanvas;
     const actions = yield* PillActions;
     const pillMenu = yield* PillMenu;
     return {
@@ -33,6 +41,7 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
       WatchScreenshots: () => screenshots.changes,
       LandScreenshot: ({ id }) => screenshots.land(id),
       SetScreenshotSlot: ({ slot }) => screenshots.aimAt(slot),
+      WatchInk: () => ink.frames,
       OpenPillMenu: () => pillMenu.open,
       HideWindow: ({ kind }) => windows.hide(kind),
       SetClickThrough: ({ kind, clickThrough }) => windows.setClickThrough(kind, clickThrough),

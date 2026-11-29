@@ -1,8 +1,9 @@
 import { join } from "node:path";
-import { ClipCapture, SessionCapture } from "@kladd/core";
+import { ClipCapture, InkCanvas, SessionCapture } from "@kladd/core";
 import { type CaptureMode, clipFiles } from "@kladd/domain";
-import { Context, Effect, FileSystem, Layer, Ref } from "effect";
+import { Clock, Context, Effect, FileSystem, Layer } from "effect";
 import { ChildProcessSpawner } from "effect/process";
+import { drawInk, hyprlandModifierKeys, inkLayout, pointerOn } from "./InkLinux";
 import { startVideo } from "./ScreenCaptureLinux";
 import { startRecorder } from "./tools";
 
@@ -37,13 +38,14 @@ export const audioArgs = (file: string): ReadonlyArray<string> => [
  * Linux SessionCapture and ClipCapture. Unlike macOS, nothing stops two captures from running at
  * once, so a session needs no long-running process of its own: it writes nothing (manual mode;
  * auto mode is recorded as manual), and each clip runs gpu-screen-recorder for `screen.mp4` and
- * ffmpeg for `audio.m4a`. There is no ink yet: a clip writes no marks. See docs/internals/linux.md.
+ * ffmpeg for `audio.m4a`, while InkLinux draws its strokes on InkCanvas and into `marks.jsonl`.
+ * See docs/internals/linux.md.
  */
 export const SessionCaptureLinux = Layer.effectContext(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fs = yield* FileSystem.FileSystem;
-    const inkLogged = yield* Ref.make(false);
+    const canvas = yield* InkCanvas;
 
     const start = Effect.fn("SessionCaptureLinux.start")(function* (
       _dir: string,
@@ -56,15 +58,13 @@ export const SessionCaptureLinux = Layer.effectContext(
     });
 
     const startClip = Effect.fn("SessionCaptureLinux.startClip")(function* (dir: string) {
-      if (!(yield* Ref.getAndSet(inkLogged, true))) {
-        yield* Effect.logInfo("Ink isn't on Linux yet: clips are recorded without marks");
-      }
       // Video first: the clip's clock starts once it records, and ffmpeg's sound starts within a
       // few hundred ms of it, where gpu-screen-recorder takes about half a second to start.
       const video = yield* startVideo(join(dir, clipFiles.video)).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fs),
       );
+      const recording = yield* Clock.currentTimeMillis;
       const audioFile = join(dir, clipFiles.audio);
       // Without a microphone the clip records without sound, as macOS does when it is denied.
       const audio = yield* startRecorder(
@@ -77,7 +77,30 @@ export const SessionCaptureLinux = Layer.effectContext(
         Effect.tapError((reason) => Effect.logWarning("The clip records without sound", reason)),
         Effect.option,
       );
+      // Without Hyprland's layout the clip records without ink.
+      const ink = yield* inkLayout.pipe(
+        Effect.flatMap(({ main, origin }) =>
+          main === null
+            ? Effect.fail("no main display")
+            : drawInk(
+                hyprlandModifierKeys,
+                pointerOn(main, origin),
+                (mark) =>
+                  fs
+                    .writeFileString(join(dir, clipFiles.marks), `${JSON.stringify(mark)}\n`, {
+                      flag: "a",
+                    })
+                    .pipe(
+                      Effect.catch((error) => Effect.logWarning("Could not write a mark", error)),
+                    ),
+                recording,
+              ).pipe(Effect.provideService(InkCanvas, canvas)),
+        ),
+        Effect.tapError((reason) => Effect.logWarning("The clip records without ink", reason)),
+        Effect.option,
+      );
       const stop = Effect.gen(function* () {
+        if (ink._tag === "Some") yield* ink.value.stop;
         const [videoDone] = yield* Effect.all(
           [
             Effect.exit(video.stop),
