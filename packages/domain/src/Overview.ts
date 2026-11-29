@@ -1,4 +1,5 @@
-import { DateTime, Option } from "effect";
+import { DateTime, Duration, Option } from "effect";
+import { elapsed } from "./Session";
 import {
   clipFiles,
   clipsFolder,
@@ -187,6 +188,14 @@ export const renderOverview = (input: OverviewInput): string => {
   const duration =
     stop?.t ?? (endedAt === null ? (events.at(-1)?.t ?? 0) : onSessionClock(endedAt));
 
+  const pauseRows = input.session.pauses.map(({ startedAt, endedAt }) => {
+    const to = endedAt ?? input.session.endedAt;
+    return `- t=${onSessionClock(startedAt)}–${to === null ? "?" : onSessionClock(to)}`;
+  });
+  // The student's time, without pauses; a session ended by a crash has none to count to.
+  const worked =
+    endedAt === null ? null : clock(Duration.toSeconds(elapsed(input.session, endedAt)));
+
   const missing: Array<string> = [];
   if (auto && stop === undefined)
     missing.push(
@@ -254,9 +263,16 @@ export const renderOverview = (input: OverviewInput): string => {
   return [
     "# Session overview",
     "",
-    `${auto ? "Automatic" : "Manual"} session, started ${DateTime.formatIso(input.session.startedAt)}. Duration ${clock(duration)} (t=0–${Math.floor(duration)}). Screenshots: ${input.screenshots.length}. Clips: ${input.clips.length}.`,
+    `${auto ? "Automatic" : "Manual"} session, started ${DateTime.formatIso(input.session.startedAt)}. Duration ${clock(duration)} (t=0–${Math.floor(duration)})${pauseRows.length > 0 && worked !== null ? `, ${worked} without pauses` : ""}. Screenshots: ${input.screenshots.length}. Clips: ${input.clips.length}.`,
     "",
     ...(missing.length > 0 ? ["Missing data:", ...missing.map((line) => `- ${line}`), ""] : []),
+    ...(pauseRows.length > 0
+      ? [
+          "Paused (the student took a break; Kladd captured nothing, and the time is not work):",
+          ...pauseRows,
+          "",
+        ]
+      : []),
     "## How to read this folder",
     "",
     "- One clock: `t` is seconds since the session started, in every file and file name outside `clips/`.",

@@ -13,7 +13,10 @@ import {
   autoEndAt,
   endSession,
   isEmptySession,
+  isPaused,
   logSession,
+  pauseSession,
+  resumeSession,
   sessionState,
   type SummaryStatus,
 } from "@kladd/domain";
@@ -66,9 +69,10 @@ const autoEndCheck = Duration.minutes(1);
  * Use case: start and end work sessions (GLOSSARY: "økt"), and finish their logging. The pill has a
  * state for each: no open session (start one), an active one (screenshots and clips go into its
  * folder through Screenshots and Clips), and an ended one (logging mode, GLOSSARY: "loggemodus").
- * Ending opens the logging overlay; the pill's Done then marks the session logged. A session
- * that ends holding nothing (isEmptySession) is discarded instead: its folder goes, and the pill
- * is idle again.
+ * An active session can pause (GLOSSARY: "pause"): Clips and Screenshots take nothing until it
+ * resumes, and its pauses count neither in its time nor toward autoEndAt. Ending opens the logging
+ * overlay; the pill's Done then marks the session logged. A session that ends holding nothing
+ * (isEmptySession) is discarded instead: its folder goes, and the pill is idle again.
  * The session folder is the only record of a session, so an open session survives quitting: an
  * active manual one is resumed at launch, and one past autoEndAt ends then, without the overlay.
  * An ended folder left unfinished, such as by a crash or by an end before the model was ready, is
@@ -97,11 +101,19 @@ export class Sessions extends Context.Service<
      * Succeeds with the ended session, or none when it held nothing and was discarded.
      */
     readonly end: Effect.Effect<Option.Option<Session>, NoActiveSession>;
+    /**
+     * Pauses the active session: finishes a recording clip (transcribing it in the background), and
+     * takes no screenshots or clips until resume. Succeeds with the session; one already paused
+     * stays as it is.
+     */
+    readonly pause: Effect.Effect<Session, NoActiveSession>;
+    /** Resumes the paused session, so it captures again. One not paused stays as it is. */
+    readonly resume: Effect.Effect<Session, NoActiveSession>;
     /** The pill's Done: the ended session's log is written. Closes the logging overlay. */
     readonly finishLogging: Effect.Effect<Session, NoEndedSession>;
     /** The open session: active, or ended and waiting for its log. */
     readonly current: Effect.Effect<Option.Option<Session>>;
-    /** The open session now, then on every start, end and finished log. */
+    /** The open session now, then on every start, pause, resume, end and finished log. */
     readonly changes: Stream.Stream<Option.Option<Session>>;
     /** Every session that is not active, newest first, then again on every change. */
     readonly past: Stream.Stream<ReadonlyArray<PastSession>>;
@@ -247,6 +259,7 @@ export class Sessions extends Context.Service<
       // Waits until the session is past autoEndAt, re-reading its captures only when it might be:
       // a capture can only move the end later. Sleeps a minute at a time, so a Mac that slept
       // through the end still ends the session soon after it wakes.
+      // A pause, too, can only move it later; while one holds the session, it checks each minute.
       const endWhenDue = Effect.fn("Sessions.endWhenDue")(function* (
         session: Session,
         folder: string,
@@ -257,18 +270,24 @@ export class Sessions extends Context.Service<
             (o) => o.session.id === session.id && sessionState(o.session) === "active",
           ),
         );
-        const dueNow = Effect.map(store.read(folder), (input) =>
-          autoEndAt(session, capturesIn(input)),
-        );
+        // From the session as it is now, with its pauses.
+        const dueNow = Effect.gen(function* () {
+          const latest =
+            Option.getOrUndefined(yield* SubscriptionRef.get(open))?.session ?? session;
+          return autoEndAt(latest, capturesIn(yield* store.read(folder)));
+        });
         let due = yield* dueNow;
         while (yield* stillActive) {
           const now = yield* DateTime.now;
-          if (DateTime.isLessThan(now, due)) {
-            yield* Effect.sleep(Duration.min(DateTime.distance(now, due), autoEndCheck));
+          if (due === null || DateTime.isLessThan(now, due)) {
+            yield* Effect.sleep(
+              due === null ? autoEndCheck : Duration.min(DateTime.distance(now, due), autoEndCheck),
+            );
+            if (due === null) due = yield* dueNow;
             continue;
           }
           due = yield* dueNow;
-          if (DateTime.isLessThan(now, due)) continue;
+          if (due === null || DateTime.isLessThan(now, due)) continue;
           yield* endOpen(session.id, due).pipe(Effect.ignore);
           return;
         }
@@ -276,12 +295,14 @@ export class Sessions extends Context.Service<
 
       // Screenshots and clips go into the folder from now on. Never fails, so a session whose
       // capture could not resume stays open: screenshots then fall back to their own capture.
+      // A paused one takes nothing until it resumes.
       const openActive = Effect.fn("Sessions.openActive")(function* (
         session: Session,
         folder: string,
       ) {
-        yield* clips.begin(folder);
         yield* screenshots.begin(session.id, folder);
+        if (isPaused(session)) yield* screenshots.end;
+        else yield* clips.begin(folder);
         yield* SubscriptionRef.set(open, Option.some({ folder, session }));
         yield* endWhenDue(session, folder).pipe(Effect.forkIn(layerScope));
       });
@@ -306,6 +327,7 @@ export class Sessions extends Context.Service<
         const { folder, session } = unlogged;
         const now = yield* DateTime.now;
         const due = autoEndAt(session, capturesIn(yield* store.read(folder)));
+        const overdue = due !== null && DateTime.isGreaterThanOrEqualTo(now, due);
         if (sessionState(session) !== "active") {
           // Without its summary.md, finishUnfinished writes it below, or finished without one.
           const written = yield* store.summary(folder);
@@ -318,9 +340,9 @@ export class Sessions extends Context.Service<
           yield* SubscriptionRef.set(open, Option.some(unlogged));
           yield* screenshots.begin(session.id, folder);
           yield* screenshots.end;
-        } else if (session.mode === "auto" || DateTime.isGreaterThanOrEqualTo(now, due)) {
+        } else if (session.mode === "auto" || overdue) {
           // A resumed auto capture would start its timeline's clock again, so it ends instead.
-          yield* close(unlogged, DateTime.min(now, due));
+          yield* close(unlogged, due === null ? now : DateTime.min(now, due));
         } else {
           yield* startCapture(session, folder).pipe(
             Effect.catch((error) =>
@@ -352,6 +374,7 @@ export class Sessions extends Context.Service<
           startedAt: yield* DateTime.now,
           endedAt: null,
           loggedAt: null,
+          pauses: [],
         });
         const folder = yield* store.create(session);
         // A session that never captured is no session: nothing may look open.
@@ -370,6 +393,39 @@ export class Sessions extends Context.Service<
         if (Option.isSome(ended)) yield* logging.open;
         return ended;
       }).pipe(Effect.withSpan("Sessions.end"));
+
+      const active = Effect.gen(function* () {
+        const current = yield* SubscriptionRef.get(open);
+        if (Option.isNone(current) || sessionState(current.value.session) !== "active") {
+          return yield* new NoActiveSession({});
+        }
+        return current.value;
+      });
+
+      const save = Effect.fn("Sessions.save")(function* (folder: string, session: Session) {
+        yield* store.update(folder, session);
+        yield* SubscriptionRef.set(open, Option.some({ folder, session }));
+        return session;
+      });
+
+      const pause = Effect.gen(function* () {
+        const { folder, session } = yield* active;
+        if (isPaused(session)) return session;
+        yield* clips.end;
+        yield* screenshots.end;
+        // Clips.end leaves the clip it stopped to finishSession, and a pause may last hours.
+        yield* clips.transcribe(folder).pipe(Effect.forkIn(layerScope));
+        return yield* save(folder, pauseSession(session, yield* DateTime.now));
+      }).pipe(exclusive, Effect.withSpan("Sessions.pause"));
+
+      const resume = Effect.gen(function* () {
+        const { folder, session } = yield* active;
+        if (!isPaused(session)) return session;
+        const resumed = yield* save(folder, resumeSession(session, yield* DateTime.now));
+        yield* clips.begin(folder);
+        yield* screenshots.begin(session.id, folder);
+        return resumed;
+      }).pipe(exclusive, Effect.withSpan("Sessions.resume"));
 
       const finishLogging = Effect.gen(function* () {
         const logged = yield* Effect.gen(function* () {
@@ -413,6 +469,8 @@ export class Sessions extends Context.Service<
       return Sessions.of({
         start,
         end,
+        pause,
+        resume,
         finishLogging,
         current: Effect.map(
           SubscriptionRef.get(open),
