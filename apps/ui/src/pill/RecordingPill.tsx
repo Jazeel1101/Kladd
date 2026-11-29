@@ -350,7 +350,8 @@ export const RecordingPill = () => {
           onClick={run(toggleOverlay)}
         >
           <SparklesIcon size={14} />
-          Summary
+          {/* In an element: ui-sdk sizes a button whose only element is an svg as icon-only. */}
+          <span>Summary</span>
         </Chip>
         <Chip
           label="Log settings"
