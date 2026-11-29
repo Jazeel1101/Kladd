@@ -141,9 +141,10 @@ const GearIcon = () => (
 );
 
 /**
- * What the capsule shows, from the session and its clip. Hidden without a session; while it
- * records, only the red dot and time unless the pointer is on it, it has just started, or a
- * screenshot drops in; the whole clip with its controls; logging mode at its fixed width.
+ * What the capsule shows, from the session and its clip. A session can run for hours, and the menu
+ * bar item shows it records, so the capsule stays off screen while it does: it shows only while a
+ * clip records, for a moment after the session starts (its controls, kept while the pointer is on
+ * them), while a screenshot drops in, and in logging mode at its fixed width.
  */
 type View = "hidden" | "compact" | "controls" | "clip" | "logging";
 
@@ -151,14 +152,16 @@ const viewOf = (
   session: Session | null,
   clipping: boolean,
   now: DateTime.Utc,
-  open: boolean,
+  pointed: boolean,
+  landing: boolean,
 ): View => {
   const state = session === null ? null : sessionState(session);
   if (session === null || state === "logged") return "hidden";
   if (state === "ended") return "logging";
   if (clipping) return "clip";
   const fresh = Duration.isLessThan(elapsed(session, now), reveal);
-  return open || fresh ? "controls" : "compact";
+  if (pointed || fresh) return "controls";
+  return landing ? "compact" : "hidden";
 };
 
 /**
@@ -220,10 +223,9 @@ const useLanding = () => {
 
 /**
  * RecordingPill (GLOSSARY: "pille"): a capsule under the menu bar, top centre, in the spirit of
- * Scrawl's. Nothing shows without a session. While one records it is a red dot and the running time,
- * and widens into Screenshot, Clip and End when the pointer is on it. A clip shows its own time, the
- * ⇧ ink hint and Finish. Ended, it holds the log's buttons, and the logging overlay grows down out
- * of it. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
+ * Scrawl's. It shows only when it has something to say (viewOf): the menu bar item is what shows a
+ * session records. A clip shows its own time, the ⇧ ink hint and Finish. Ended, it holds the log's
+ * buttons, and the logging overlay grows down out of it. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
  * same as the menu bar item's.
  */
 export const RecordingPill = () => {
@@ -278,7 +280,7 @@ export const RecordingPill = () => {
     );
   }, [landing.landed]);
 
-  const view = viewOf(session, clipStart !== null, now, hovered || landing.busy);
+  const view = viewOf(session, clipStart !== null, now, hovered, landing.busy);
   const time = session === null ? "" : clock(elapsed(session, now));
 
   // The capsule springs to the width of what it holds; logging mode is fixed, for the overlay's neck.
