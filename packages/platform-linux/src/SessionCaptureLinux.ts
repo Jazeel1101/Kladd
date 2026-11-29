@@ -3,7 +3,14 @@ import { ClipCapture, InkCanvas, SessionCapture } from "@kladd/core";
 import { type CaptureMode, clipFiles } from "@kladd/domain";
 import { Clock, Context, Effect, FileSystem, Layer } from "effect";
 import { ChildProcessSpawner } from "effect/process";
-import { drawInk, hyprlandModifierKeys, inkLayout, pointerOn } from "./InkLinux";
+import {
+  drawInk,
+  hyprlandModifierKeys,
+  inkLayout,
+  pointerOn,
+  unbindModifierKeys,
+} from "./InkLinux";
+import { onHyprland } from "./hyprland";
 import { startVideo } from "./ScreenCaptureLinux";
 import { startRecorder } from "./tools";
 
@@ -46,6 +53,8 @@ export const SessionCaptureLinux = Layer.effectContext(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fs = yield* FileSystem.FileSystem;
     const canvas = yield* InkCanvas;
+    // A Kladd killed mid-clip left its ink binds. They pass every key on, but needn't stay.
+    if (onHyprland()) yield* unbindModifierKeys;
 
     const start = Effect.fn("SessionCaptureLinux.start")(function* (
       _dir: string,

@@ -56,11 +56,20 @@ export const parseModifierKey = (line: string): ModifierKey | null => {
 };
 
 /**
+ * Removes the modifier binds, such as those a Kladd killed mid-clip left behind: runtime binds
+ * last until Hyprland reloads its config.
+ */
+export const unbindModifierKeys = Effect.forEach(
+  modifiers,
+  (key) => Effect.ignore(dispatchConfig(`eval hl.unbind("${key}")`, `keyword unbind ,${key}`)),
+  { discard: true },
+);
+
+/**
  * Each press and release of ⇧, ⌃, ⌥ and ⊞ for as long as the stream runs, from Hyprland binds that
  * pass the key on to the app (non-consuming), whatever else is held (ignoring mods), and that a
  * shortcut such as ⌃⇧C can't switch off while ⇧ is down (transparent: not shadowed). They are
- * added again after a config reload drops them, and removed when the stream ends; a Kladd killed
- * mid-clip leaves them, which only send events nobody reads.
+ * added again after a config reload drops them, and removed when the stream ends.
  */
 export const hyprlandModifierKeys: Stream.Stream<ModifierKey, string> = (() => {
   const bindOne = (key: Modifier, down: boolean) => {
@@ -71,12 +80,7 @@ export const hyprlandModifierKeys: Stream.Stream<ModifierKey, string> = (() => {
       `keyword bind${down ? "" : "r"}nit ,${key},event,${event}`,
     );
   };
-  const unbind = Effect.forEach(
-    modifiers,
-    (key) => Effect.ignore(dispatchConfig(`eval hl.unbind("${key}")`, `keyword unbind ,${key}`)),
-    { discard: true },
-  );
-  const bind = unbind.pipe(
+  const bind = unbindModifierKeys.pipe(
     Effect.andThen(
       Effect.forEach(modifiers, (key) => Effect.andThen(bindOne(key, true), bindOne(key, false)), {
         discard: true,
@@ -84,7 +88,7 @@ export const hyprlandModifierKeys: Stream.Stream<ModifierKey, string> = (() => {
     ),
   );
   return Stream.unwrap(
-    Effect.acquireRelease(bind, () => unbind).pipe(
+    Effect.acquireRelease(bind, () => unbindModifierKeys).pipe(
       Effect.as(
         events.pipe(
           Stream.filterEffect((line) =>
