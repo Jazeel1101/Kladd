@@ -44,6 +44,7 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
       OpenPillMenu: () => pillMenu.open,
       HideWindow: ({ kind }) => windows.hide(kind),
       SetClickThrough: ({ kind, clickThrough }) => windows.setClickThrough(kind, clickThrough),
+      SetPillSize: ({ size }) => windows.fit("pill", size),
     };
   }),
 );

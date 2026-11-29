@@ -78,6 +78,15 @@ export class KladdRpcs extends RpcGroup.make(
    * Whether clicks on a window pass through to the apps below. The window is larger than what it
    * draws (the capsule), so the UI turns this off only while the pointer is over it.
    */
+  /**
+   * What the pill draws now: its size at the top centre of its window, or null for nothing. On
+   * Linux, where clicks can't pass through a window's empty space, the window shrinks to it.
+   */
+  Rpc.make("SetPillSize", {
+    payload: {
+      size: Schema.NullOr(Schema.Struct({ width: Schema.Finite, height: Schema.Finite })),
+    },
+  }),
   Rpc.make("SetClickThrough", {
     payload: { kind: ClickThroughWindow, clickThrough: Schema.Boolean },
   }),

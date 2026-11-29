@@ -1,7 +1,8 @@
 import type { Point, Rect } from "@kladd/domain";
-import { Effect, type Scope, Stream } from "effect";
+import { Effect, Schedule, type Scope, Stream } from "effect";
 import {
   type Display,
+  decodeActiveWindow,
   decodeClients,
   decodeCursor,
   decodeMonitors,
@@ -10,6 +11,7 @@ import {
   displaysOf,
   events,
   originOf,
+  parseEvent,
   request,
   windowSelector,
 } from "./hyprland";
@@ -125,9 +127,10 @@ export const hyprlandShortcut = (accelerator: string): Stream.Stream<void, strin
 
 /**
  * Keeps a window rule for the floating windows of class `windowClass` (Kladd's overlays; Settings
- * tiles) for as long as it runs. Without it Hyprland can give an overlay keyboard focus (seen with
- * the pill, X11 notification type and all), blurs what is behind their transparent parts, and
- * draws borders, shadows and an open animation round them. Succeeds once it is set; a
+ * tiles) for as long as it runs: no focus when they map or the pointer passes over them, no blur
+ * behind their transparent parts, and no border, shadow or open animation. It can't refuse them
+ * focus outright: Hyprland drops clicks on a `no_focus` window, so a click focuses one, and
+ * returnFocusFrom hands focus back. Succeeds once it is set; a
  * config reload drops runtime rules, so it is set again after each until the scope closes, which
  * turns it off (Lua configs only).
  * Needs Hyprland 0.53 or later.
@@ -135,8 +138,8 @@ export const hyprlandShortcut = (accelerator: string): Stream.Stream<void, strin
 export const keepOverlayRule = (windowClass: string): Effect.Effect<void, string, Scope.Scope> => {
   const match = `^${windowClass}$`;
   const set = dispatchConfig(
-    `eval hl.window_rule({ name = "kladd-overlays", match = { class = "${match}", float = true }, no_focus = true, no_initial_focus = true, no_blur = true, no_shadow = true, border_size = 0, rounding = 0, no_anim = true })`,
-    `keyword windowrule match:class ${match}, match:float true, no_focus on, no_initial_focus on, no_blur on, no_shadow on, border_size 0, rounding 0, no_anim on`,
+    `eval hl.window_rule({ name = "kladd-overlays", match = { class = "${match}", float = true }, no_focus = false, no_initial_focus = true, no_follow_mouse = true, no_blur = true, no_shadow = true, border_size = 0, rounding = 0, no_anim = true })`,
+    `keyword windowrule match:class ${match}, match:float true, no_initial_focus on, no_follow_mouse on, no_blur on, no_shadow on, border_size 0, rounding 0, no_anim on`,
   );
   const remove = request(`eval hl.window_rule({ name = "kladd-overlays", enabled = false })`);
   return Effect.acquireRelease(set, () => Effect.ignore(remove)).pipe(
@@ -152,11 +155,11 @@ export const keepOverlayRule = (windowClass: string): Effect.Effect<void, string
   );
 };
 
-/**
- * Raises process `pid`'s window at `bounds` (overlay coordinates) above its other floating
- * windows: XWayland's raise requests and stacking levels don't reach Hyprland.
- */
-export const raiseWindowOf = (pid: number, bounds: Rect): Effect.Effect<void, string> =>
+/** Kladd's window of `kind` as Hyprland lists it: Kladd titles each one after its kind (windows.ts). */
+export const windowTitle = (kind: string) => `Kladd ${kind}`;
+
+/** Process `pid`'s window titled `title`, or fails until it is mapped. */
+const windowOf = (pid: number, title: string) =>
   Effect.all([
     request("j/clients").pipe(
       Effect.flatMap((json) => Effect.mapError(decodeClients(json), String)),
@@ -166,20 +169,90 @@ export const raiseWindowOf = (pid: number, bounds: Rect): Effect.Effect<void, st
     ),
   ]).pipe(
     Effect.flatMap(([clients, monitors]) => {
-      const origin = originOf(monitors);
-      const found = clients.find(
-        (c) =>
-          c.pid === pid &&
-          c.at[0] - origin.x === bounds.x &&
-          c.at[1] - origin.y === bounds.y &&
-          c.size[0] === bounds.width &&
-          c.size[1] === bounds.height,
-      );
-      if (found === undefined) return Effect.void;
-      const window = windowSelector(found.address);
-      return dispatch(
+      const found = clients.find((c) => c.pid === pid && c.title === title);
+      return found === undefined
+        ? Effect.fail(`No window titled ${title}`)
+        : Effect.succeed({ window: windowSelector(found.address), origin: originOf(monitors) });
+    }),
+  );
+
+/**
+ * Raises process `pid`'s window titled `title` above its other floating windows: XWayland's raise
+ * requests and stacking levels don't reach Hyprland.
+ */
+export const raiseWindowOf = (pid: number, title: string): Effect.Effect<void, string> =>
+  windowOf(pid, title).pipe(
+    Effect.flatMap(({ window }) =>
+      dispatch(
         `hl.dsp.window.alter_zorder({ window = "${window}", mode = "top" })`,
         `alterzorder top,${window}`,
+      ),
+    ),
+  );
+
+/**
+ * Moves and sizes process `pid`'s window titled `title` to `bounds` (overlay coordinates). Once a
+ * window is mapped, Electron's own moves land elsewhere: XWayland's monitors don't line up with
+ * Hyprland's. Waits briefly for a window that is still mapping.
+ */
+export const placeWindowOf = (
+  pid: number,
+  title: string,
+  bounds: Rect,
+): Effect.Effect<void, string> =>
+  windowOf(pid, title).pipe(
+    Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 10 }),
+    Effect.flatMap(({ window, origin }) => {
+      const x = Math.round(bounds.x + origin.x);
+      const y = Math.round(bounds.y + origin.y);
+      const width = Math.round(bounds.width);
+      const height = Math.round(bounds.height);
+      return dispatch(
+        `hl.dsp.window.resize({ window = "${window}", x = ${width}, y = ${height} })`,
+        `resizewindowpixel exact ${width} ${height},${window}`,
+      ).pipe(
+        Effect.andThen(
+          dispatch(
+            `hl.dsp.window.move({ window = "${window}", x = ${x}, y = ${y} })`,
+            `movewindowpixel exact ${x} ${y},${window}`,
+          ),
+        ),
       );
     }),
   );
+
+/**
+ * Whenever a floating window of process `pid` (an overlay of Kladd's; Settings tiles) gets focus,
+ * as a click on it gives it, focus goes straight back to the window that had it: the overlays have
+ * nothing to type into, and the student keeps typing where they were.
+ */
+export const returnFocusFrom = Effect.fn("Hyprland.returnFocusFrom")(function* (pid: number) {
+  // The window in front as Kladd starts, which a first click on an overlay hands focus back to.
+  let last = yield* request("j/activewindow").pipe(
+    Effect.flatMap((json) => Effect.mapError(decodeActiveWindow(json), String)),
+    Effect.map((window) => ("address" in window && window.pid !== pid ? window.address : null)),
+    Effect.orElseSucceed(() => null),
+  );
+  yield* events.pipe(
+    Stream.map(parseEvent),
+    Stream.filter((event) => event?.name === "activewindowv2" && event.data !== ""),
+    Stream.runForEach((event) =>
+      request("j/clients").pipe(
+        Effect.flatMap((json) => Effect.mapError(decodeClients(json), String)),
+        Effect.flatMap((clients) => {
+          const address = `0x${event?.data.replace(/^0x/, "") ?? ""}`;
+          const focused = clients.find((c) => c.address === address);
+          const overlay = focused !== undefined && focused.pid === pid && focused.floating;
+          if (!overlay) {
+            last = address;
+            return Effect.void;
+          }
+          if (last === null) return Effect.void;
+          const window = windowSelector(last);
+          return dispatch(`hl.dsp.focus({ window = "${window}" })`, `focuswindow ${window}`);
+        }),
+        Effect.ignore,
+      ),
+    ),
+  );
+});
