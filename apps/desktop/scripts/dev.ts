@@ -3,13 +3,17 @@
  * The UI dev server runs in apps/ui; start both with `pnpm dev` from the repo root.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 
 const uiUrl = "http://localhost:5173/";
 let electron: ChildProcess | undefined;
 let restartTimer: NodeJS.Timeout | undefined;
 
 const startElectron = () => {
-  const child = spawn("electron", ["."], {
+  // On Linux the overlays run under XWayland (docs/internals/linux.md). Chromium picks its
+  // platform before main runs, so app.commandLine is too late for this switch.
+  const args = process.platform === "linux" ? [".", "--ozone-platform=x11"] : ["."];
+  const child = spawn("electron", args, {
     stdio: "inherit",
     env: { ...process.env, KLADD_UI_URL: uiUrl },
   });
@@ -23,6 +27,8 @@ const startElectron = () => {
 const restart = () => {
   clearTimeout(restartTimer);
   restartTimer = setTimeout(() => {
+    // The preload's build can finish while main's, which empties dist/main first, still runs.
+    if (!existsSync("dist/main/index.mjs")) return restart();
     electron?.kill();
     startElectron();
   }, 200);

@@ -7,6 +7,15 @@ import {
   type Size,
   type WindowKind,
 } from "@kladd/domain";
+import {
+  type HyprlandLayout,
+  hyprlandCursor,
+  hyprlandLayout,
+  keepOverlayRule,
+  onHyprland,
+  pinWindowsOf,
+  raiseWindowOf,
+} from "@kladd/platform-linux";
 import { BrowserWindow, app, screen } from "electron";
 import { Deferred, Effect, Layer, Schedule } from "effect";
 import { join } from "node:path";
@@ -104,15 +113,42 @@ function centred(size: Size, area: Rect) {
   };
 }
 
+/**
+ * Under Hyprland, its monitors instead of Electron's (docs/internals/linux.md): XWayland's own list
+ * has no room for bars such as waybar, and calls another monitor primary. Null elsewhere.
+ */
+let hyprland: HyprlandLayout | null = null;
+
+const mainDisplay = (): Rect => hyprland?.displays[0]?.bounds ?? screen.getPrimaryDisplay().bounds;
+
+/** How far `point` is from `area`, squared; 0 inside it. */
+const distance = (area: Rect, point: Point) => {
+  const dx = Math.max(area.x - point.x, 0, point.x - (area.x + area.width));
+  const dy = Math.max(area.y - point.y, 0, point.y - (area.y + area.height));
+  return dx * dx + dy * dy;
+};
+
 // By centre point, not overlap: a caret is 0 wide, and getDisplayMatching gives a rect with no area
 // the key window's display, which may not be the caret's.
-const workArea = (near: Rect | null): Rect =>
-  near === null
-    ? screen.getPrimaryDisplay().workArea
-    : screen.getDisplayNearestPoint({
-        x: Math.round(near.x + near.width / 2),
-        y: Math.round(near.y + near.height / 2),
-      }).workArea;
+const workArea = (near: Rect | null): Rect => {
+  const centre =
+    near === null
+      ? null
+      : { x: Math.round(near.x + near.width / 2), y: Math.round(near.y + near.height / 2) };
+  const displays = hyprland?.displays ?? [];
+  if (displays.length === 0) {
+    return centre === null
+      ? screen.getPrimaryDisplay().workArea
+      : screen.getDisplayNearestPoint(centre).workArea;
+  }
+  const nearest =
+    centre === null
+      ? displays[0]
+      : displays.reduce((best, d) =>
+          distance(d.bounds, centre) < distance(best.bounds, centre) ? d : best,
+        );
+  return (nearest ?? displays[0])?.workArea ?? screen.getPrimaryDisplay().workArea;
+};
 
 const overlayOptions = {
   frame: false,
@@ -124,8 +160,9 @@ const overlayOptions = {
   fullscreenable: false,
   skipTaskbar: true,
   hasShadow: true,
-  // A non-activating panel: clicks reach it without stealing key focus from the writing app.
-  type: "panel",
+  // A non-activating panel: clicks reach it without stealing key focus from the writing app. On
+  // Linux, an X11 notification, which Hyprland floats; Kladd's window rule keeps focus away.
+  type: process.platform === "linux" ? "notification" : "panel",
 } satisfies Electron.BrowserWindowConstructorOptions;
 
 /** Where a window opens when the caller gives no bounds. */
@@ -182,6 +219,23 @@ export const OverlayWindowsLive = Layer.effect(
       { readonly window: BrowserWindow; readonly loaded: Deferred.Deferred<void> }
     >();
     const scope = yield* Effect.scope;
+    const onLinuxHyprland = process.platform === "linux" && onHyprland();
+    const refreshLayout = onLinuxHyprland
+      ? hyprlandLayout.pipe(
+          Effect.tap((layout) => Effect.sync(() => void (hyprland = layout))),
+          Effect.catch((reason) => Effect.logWarning("Could not read Hyprland's monitors", reason)),
+        )
+      : Effect.void;
+    yield* refreshLayout;
+    if (onLinuxHyprland) {
+      // Set before any window opens: Hyprland applies rules as a window maps. XWayland windows'
+      // class is the app's name.
+      yield* keepOverlayRule(app.getName().toLowerCase()).pipe(
+        Effect.catch((reason) =>
+          Effect.logWarning("Could not set Hyprland's overlay rule", reason),
+        ),
+      );
+    }
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => open.forEach(({ window }) => window.isDestroyed() || window.destroy())),
     );
@@ -213,6 +267,7 @@ export const OverlayWindowsLive = Layer.effect(
     });
 
     const show = Effect.fn("OverlayWindows.show")(function* (kind: WindowKind, bounds?: Rect) {
+      yield* refreshLayout;
       const spec = windowTable[kind];
       const window = yield* get(kind);
       const area = workArea(bounds ?? null);
@@ -221,6 +276,29 @@ export const OverlayWindowsLive = Layer.effect(
       window.setBounds(target, window.isVisible());
       if (spec.overlay) {
         window.showInactive();
+        // Without macOS's relative levels, the onTop overlays are raised over the one just shown.
+        if (process.platform !== "darwin" && spec.onTop !== true && spec.effect !== true) {
+          for (const [other, entry] of open) {
+            if (!windowTable[other].onTop || !entry.window.isVisible()) continue;
+            entry.window.moveTop();
+            // Hyprland ignores XWayland's raise.
+            if (onLinuxHyprland) {
+              yield* raiseWindowOf(process.pid, entry.window.getBounds()).pipe(
+                Effect.ignore,
+                Effect.delay("100 millis"),
+                Effect.forkIn(scope),
+              );
+            }
+          }
+        }
+        // Hyprland pins a window only once it is mapped, and forgets it when it is hidden.
+        if (onLinuxHyprland) {
+          yield* pinWindowsOf(process.pid).pipe(
+            Effect.ignore,
+            Effect.repeat({ schedule: Schedule.spaced("100 millis"), times: 5 }),
+            Effect.forkIn(scope),
+          );
+        }
       } else {
         window.show();
         window.focus();
@@ -249,6 +327,32 @@ export const OverlayWindowsLive = Layer.effect(
       window.setIgnoreMouseEvents(clickThrough, { forward: true });
     });
 
+    // Linux Electron can't let clicks through and still see the pointer (`forward` is macOS and
+    // Windows only), so the pointer's moves over a click-through window are sent to its UI from
+    // Hyprland's cursor position; the UI then takes the clicks over what it draws (useClickThrough).
+    if (onLinuxHyprland) {
+      const over = new Map<WindowKind, string>();
+      const followPointer = Effect.gen(function* () {
+        if (hyprland === null) return;
+        const pointer = yield* hyprlandCursor(hyprland.origin).pipe(Effect.option);
+        if (pointer._tag === "None") return;
+        for (const [kind, { window }] of open) {
+          if (windowTable[kind].clickThrough !== true || window.isDestroyed()) continue;
+          const bounds = window.getBounds();
+          const at = { x: pointer.value.x - bounds.x, y: pointer.value.y - bounds.y };
+          const key = `${at.x},${at.y}`;
+          if (window.isVisible() && distance(bounds, pointer.value) === 0) {
+            if (over.get(kind) !== key)
+              window.webContents.sendInputEvent({ type: "mouseMove", ...at });
+            over.set(kind, key);
+          } else if (over.delete(kind)) {
+            window.webContents.sendInputEvent({ type: "mouseLeave", ...at });
+          }
+        }
+      });
+      yield* followPointer.pipe(Effect.repeat(Schedule.spaced("50 millis")), Effect.forkScoped);
+    }
+
     return OverlayWindows.of({
       show,
       hide,
@@ -257,7 +361,7 @@ export const OverlayWindowsLive = Layer.effect(
       setClickThrough,
       size: (kind) => windowTable[kind].size,
       workArea: (near) => Effect.sync(() => workArea(near)),
-      mainDisplay: Effect.sync(() => screen.getPrimaryDisplay().bounds),
+      mainDisplay: Effect.sync(mainDisplay),
     });
   }),
 );
