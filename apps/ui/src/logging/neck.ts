@@ -1,16 +1,16 @@
 import { overlayMargin, type Edge, type PillJoin, type Size } from "@kladd/domain";
-import { pill } from "../pill/notchShape";
+import { capsule } from "../pill/capsule";
 
 /**
- * The neck: where the logging overlay's panel and the pill's notch become one shape. The overlay's
- * window lies under the pill's, reaching over the notch by its margin, so it draws a strip under
- * the notch's side that flares into the panel with inverted corners. The notch hides the strip; the
- * flares show, and so does the strip wherever the notch's own corners round away from it. Coordinates
- * are the overlay window's, in points.
+ * The neck: where the logging overlay's panel and the pill's capsule become one shape. The overlay's
+ * window lies under the pill's, reaching over the capsule by its margin, so it draws a strip under
+ * the capsule's side that flares into the panel with inverted corners. The capsule hides the strip;
+ * the flares show, and so does the strip wherever the capsule's round ends curve away from it.
+ * Coordinates are the overlay window's, in points.
  */
 
-/** As round as the notch's corners, so the strip under the notch covers them. */
-const neckRadius = pill.radius;
+/** As round as the capsule's ends, so the strip under the capsule covers them. */
+const neckRadius = capsule.radius;
 /** The panel's corner radius. */
 export const panelRadius = 22;
 
@@ -50,7 +50,7 @@ export const neck = (
 };
 
 /**
- * Where the panel grows from, as a `transform-origin` on it: the middle of the notch's span, on the
+ * Where the panel grows from, as a `transform-origin` on it: the middle of the capsule's span, on the
  * join's side. `panel` is the panel's size; the join is in the window, `overlayMargin` around it.
  */
 export const growOrigin = (join: PillJoin, panel: Size): string => {

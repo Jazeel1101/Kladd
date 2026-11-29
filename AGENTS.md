@@ -6,7 +6,7 @@ Kladd is a local-first desktop overlay, macOS first, that records what a student
 
 We can't compromise on these.
 
-- **Overlays only:** Kladd is a pill and overlays. Nothing else, and it never takes focus from the app the student writes in.
+- **Overlays only:** Kladd is a menu bar item, a pill and overlays. Nothing else, and it never takes focus from the app the student writes in.
 - **Nothing leaves the Mac:** except to the student's own LLM key or subscription. No Kladd server, account or telemetry, not even opt-in.
 - **Light:** simple, fast and small. No bundled models, no downloads the student waits for, and every new interaction stays one simple step.
 - **Recording never breaks:** permissions are set up before the first recording; after that, Kladd falls back instead of failing.
@@ -27,15 +27,15 @@ We can't compromise on these.
 
 The Electron main process is the backend; every window is a thin view over it, picked by URL hash (`#pill`) from one window table in `apps/desktop/src/main/windows.ts`:
 
-| Window             | Where                                                               | Shows                                                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RecordingPill`    | Left screen edge, ~4/5 down; dragged to any edge, or floating       | Always. Settings chevron, then per session state: start; screenshot, end. Logging mode: log settings, overlay, done. Menu: the session's actions, clip, mode, Settings, Quit |
-| `LoggingOverlay`   | Grown out of the pill (`docs/internals/overlay-placement.md`)       | When a session ends, and from the pill's star                                                                                                                                |
-| `ExpandedView`     | Overlay                                                             | Opened from the pill: past sessions                                                                                                                                          |
-| `ScreenshotFlight` | Over the whole main display (`docs/internals/screenshot-flight.md`) | While a ⌃⇧C screenshot flies into the pill                                                                                                                                   |
-| Settings           | The only normal window                                              | Opened from the pill menu                                                                                                                                                    |
+| Window             | Where                                                               | Shows                                                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RecordingPill`    | A capsule under the menu bar, top centre                            | During a session: red dot and time; on hover screenshot, clip, end. A clip: its time, the ⇧ ink hint, Finish. Logging mode: summary, log settings, done. Right-click: the menu |
+| `LoggingOverlay`   | Grown down out of the pill (`docs/internals/overlay-placement.md`)  | When a session ends, and from the pill's Summary                                                                                                                               |
+| `ExpandedView`     | Overlay                                                             | Opened from the menu: past sessions                                                                                                                                            |
+| `ScreenshotFlight` | Over the whole main display (`docs/internals/screenshot-flight.md`) | While a ⌃⇧C screenshot flies into the pill                                                                                                                                     |
+| Settings           | The only normal window                                              | Opened from the menu                                                                                                                                                           |
 
-The UI reaches main only through `KladdRpcs` over MessagePorts (`docs/internals/rpc-over-messageports.md`); the pill menu is the other entry point. OS work runs in the Swift helper `kladd-capture`, one process per call, so macOS attributes its permissions to Kladd. Dependencies point inward, `apps → infra/platform → core → domain`, and each package's `AGENTS.md` says what belongs there and which file to copy:
+The UI reaches main only through `KladdRpcs` over MessagePorts (`docs/internals/rpc-over-messageports.md`); the native menu, from the menu bar item (`apps/desktop/src/main/menuBar.ts`) or a right-click on the pill, is the other entry point, and between sessions the only one. OS work runs in the Swift helper `kladd-capture`, one process per call, so macOS attributes its permissions to Kladd. Dependencies point inward, `apps → infra/platform → core → domain`, and each package's `AGENTS.md` says what belongs there and which file to copy:
 
 | Package                    | Holds                                                           |
 | -------------------------- | --------------------------------------------------------------- |
@@ -55,7 +55,7 @@ Effect is v4 (`effect@4.1.5`), whose APIs differ from v3: read `node_modules/eff
 
 ## Hazards
 
-1. **Killing Electron by name.** The user runs other Electron apps, including the one hosting you. Stop Kladd by the pid you started, or by quitting from the pill menu; never `pkill`/`killall Electron`.
+1. **Killing Electron by name.** The user runs other Electron apps, including the one hosting you. Stop Kladd by the pid you started, or by quitting from the menu bar item; never `pkill`/`killall Electron`.
 2. **Recording the user's screen.** Screenshots and videos show whatever is on the user's real display. Look at one before you attach it to a PR or send it anywhere, and crop or leave it out if it shows anything beyond Kladd and the app under test.
 3. **Resetting macOS permissions.** `tccutil reset ScreenCapture` or `Accessibility` without a bundle id revokes the grant for every app on the Mac. Reset only Kladd's bundle id, and only when the user asks.
 4. **The live data folder.** `~/Library/Application Support/Kladd` holds the user's real recordings, shared by `pnpm dev` and the installed app. Point tests and experiments at a temp `StorageConfig.dataDir`; never delete or rewrite files there.
@@ -74,7 +74,7 @@ Effect is v4 (`effect@4.1.5`), whose APIs differ from v3: read `node_modules/eff
 
 - `vp run check` is the definition of done. The pre-commit hook and the Claude Code Stop hook run it too; each error says how to fix it.
 - Test the real implementation instead of copying its logic into the test or mocking it.
-- The check can't click the pill's native menu or see where an overlay lands. For those, run the app (`pnpm dev`) and show a screenshot; to see a real `FocusSnapshot`, follow step 3 of `docs/operations/adding-app-support.md`.
+- The check can't click the native menu or see where the pill and overlays land. For those, run the app (`pnpm dev`) and show a screenshot; to see a real `FocusSnapshot`, follow step 3 of `docs/operations/adding-app-support.md`.
 - `pnpm dev` and `package` build the Swift helper, which needs Xcode and macOS 15.
 
 ## Branches and pull requests

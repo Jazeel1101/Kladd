@@ -12,15 +12,11 @@
 
 ## How to use Kladd
 
-Kladd is a small pill on the edge of your screen. Drag it to any edge you like.
+Kladd lives in your menu bar. During a session, a small capsule under the menu bar shows that it is recording.
 
-<p align="center">
-  <img src=".github/readme/pill-states.png" width="760" alt="The pill in its three states: ready to start, recording, and logging">
-</p>
-
-1. **Start a session** with the ring on the pill.
-2. **Work as usual.** Press `⌃⇧C` for a screenshot, or `⌥⇧C` to record a clip and talk about what you are doing.
-3. **End the session** with the red dot. Kladd writes a summary of what you did, using your own LLM key or subscription, and shows it beside the pill. Write your log from it, then press the checkmark.
+1. **Start a session** from Kladd's menu bar item.
+2. **Work as usual.** The capsule shows a red dot and the time. Point at it, or use the menu, to take a screenshot (`⌃⇧C`), record a clip and talk about what you are doing (`⌥⇧C`), or end the session. During a clip, hold `⇧` and move the pointer to draw on the screen.
+3. **End the session.** Kladd writes a summary of what you did, using your own LLM key or subscription, and shows it under the capsule. Write your log from it, then press Done.
 
 ## Development
 

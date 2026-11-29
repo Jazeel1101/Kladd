@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import {
   closedLoggingOverlay,
   overlayMargin,
@@ -8,7 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef } from "react";
 import { liquidColor } from "../lib/liquid";
-import { setClickThroughAtom } from "../windows/atoms";
+import { useClickThrough } from "../windows/useClickThrough";
 import { loggingOverlayAtom, summaryAtom } from "./atoms";
 import { KladdIcon } from "./icons";
 import { growOrigin, neck, panelRadius } from "./neck";
@@ -41,7 +41,7 @@ const Setting = ({ title, text }: { readonly title: string; readonly text: strin
   </li>
 );
 
-/** The log's settings, swapped in for the summary by the pill's gear. */
+/** The log's settings, swapped in for the summary by the pill's settings button. */
 const LogSettings = () => (
   <ul className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-5 leading-relaxed">
     <Setting title="Språkmodell" text="Hvilken modell som skriver loggen." />
@@ -52,31 +52,8 @@ const LogSettings = () => (
   </ul>
 );
 
-/** The overlay's window lets clicks through everywhere but its panel and neck (`data-overlay-hit`). */
-const useClickThrough = () => {
-  const setClickThrough = useAtomSet(setClickThroughAtom);
-  useEffect(() => {
-    // The window starts letting clicks through (apps/desktop windows.ts).
-    let through = true;
-    const update = (next: boolean) => {
-      if (next === through) return;
-      through = next;
-      setClickThrough({ payload: { kind: "logging", clickThrough: next } });
-    };
-    const onMove = (event: MouseEvent) =>
-      update(!(event.target instanceof Element && event.target.closest("[data-overlay-hit]")));
-    const onLeave = () => update(true);
-    document.addEventListener("mousemove", onMove);
-    document.documentElement.addEventListener("mouseleave", onLeave);
-    return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.documentElement.removeEventListener("mouseleave", onLeave);
-    };
-  }, [setClickThrough]);
-};
-
 /**
- * Each time the overlay opens, its panel springs out of the join with the pill, with the notch's
+ * Each time the overlay opens, its panel springs out of the join with the pill, with an
  * overshoot, and the neck fades in with it. Only transform and opacity animate, so the compositor
  * runs it without repainting the panel. Core shows the window with the new join before it says the
  * overlay is open.
@@ -114,10 +91,10 @@ const useGrow = (
 
 /**
  * LoggingOverlay (GLOSSARY: "loggeoverlegg"): the ended session's summary, which the student writes
- * their log from. It grows out of the pill's notch when a session ends, and the two read as one
- * shape: its window lies under the pill's and draws the neck where they join (./neck.ts). Fixed in
- * size; the summary scrolls inside it. It never takes keyboard focus. The pill's gear swaps in the
- * log's settings, and its star and checkmark close it, so it has no close button.
+ * their log from. It grows down out of the pill's capsule when a session ends, and the two read as
+ * one shape: its window lies under the pill's and draws the neck where they join (./neck.ts). Fixed
+ * in size; the summary scrolls inside it. It never takes keyboard focus. The pill's settings button
+ * swaps in the log's settings, and its Summary and Done close it, so it has no close button.
  */
 export const LoggingOverlay = () => {
   const now = useAtomValue(loggingOverlayAtom);
@@ -125,7 +102,7 @@ export const LoggingOverlay = () => {
   const summary = useAtomValue(summaryAtom);
   const panel = useRef<HTMLElement>(null);
   const neckRef = useRef<SVGSVGElement>(null);
-  useClickThrough();
+  useClickThrough("logging");
   useGrow(panel, neckRef, state);
   const joint =
     state.join === null ? null : neck(state.join, { width: innerWidth, height: innerHeight });
@@ -134,7 +111,7 @@ export const LoggingOverlay = () => {
     <div className="relative h-screen w-screen">
       <section
         ref={panel}
-        data-overlay-hit
+        data-hit
         className="absolute flex flex-col overflow-hidden text-[13px] text-zinc-200 antialiased shadow-[0_12px_28px_rgb(0_0_0/0.4),0_2px_6px_rgb(0_0_0/0.25)]"
         style={{ inset: overlayMargin, borderRadius: panelRadius, background: liquidColor }}
       >
@@ -155,7 +132,7 @@ export const LoggingOverlay = () => {
       {joint !== null && (
         <svg ref={neckRef} className="pointer-events-none absolute inset-0 size-full" aria-hidden>
           <path
-            data-overlay-hit
+            data-hit
             className="pointer-events-auto"
             d={joint.d}
             transform={joint.transform}

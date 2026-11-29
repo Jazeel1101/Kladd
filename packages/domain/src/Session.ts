@@ -13,7 +13,7 @@ export type CaptureMode = typeof CaptureMode.Type;
 
 /**
  * A work period the student writes one section of their log about (GLOSSARY: "økt"), with
- * everything captured in it. Started and ended from the pill; see sessionState.
+ * everything captured in it. Started and ended from the menu bar or the pill; see sessionState.
  */
 export class Session extends Schema.Class<Session, { readonly brand: unique symbol }>("Session")({
   id: SessionId,
@@ -21,13 +21,13 @@ export class Session extends Schema.Class<Session, { readonly brand: unique symb
   startedAt: Schema.DateTimeUtc,
   /** Null while active. */
   endedAt: Schema.NullOr(Schema.DateTimeUtc),
-  /** Set by the pill's checkmark once the student has written its log. */
+  /** Set by the pill's Done once the student has written its log. */
   loggedAt: Schema.NullOr(Schema.DateTimeUtc),
 }) {}
 
 /**
  * `active`: capturing. `ended`: the pill is in logging mode (GLOSSARY: "loggemodus") until its
- * checkmark makes the session `logged`.
+ * Done makes the session `logged`.
  */
 export type SessionState = "active" | "ended" | "logged";
 
@@ -54,6 +54,20 @@ export const fieldsOf = ({ id, mode, startedAt, endedAt, loggedAt }: Session) =>
 
 export const elapsed = (session: Session, now: DateTime.Utc): Duration.Duration =>
   DateTime.distance(session.startedAt, session.endedAt ?? now);
+
+/**
+ * A running time as a clock, which the menu bar item and the pill show: `0:07`, `12:34`, `1:02:03`.
+ * Negative time, as a render reading a clock from before a start can, shows as `0:00`.
+ */
+export const clock = (duration: Duration.Duration): string => {
+  const total = Math.max(0, Math.floor(Duration.toSeconds(duration)));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+    : `${minutes}:${seconds}`;
+};
 
 /** A session runs at least this long before it ends by itself, */
 export const sessionLength = Duration.hours(8);

@@ -4,10 +4,19 @@ import { Menu, type MenuItemConstructorOptions, app } from "electron";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { PillActions, captureMode } from "./pillActions";
 
-/** The pill's native menu: what the pill's state allows, the capture mode, past sessions, Settings, Quit. */
-export class PillMenu extends Context.Service<PillMenu, { readonly open: Effect.Effect<void> }>()(
-  "kladd/desktop/PillMenu",
-) {}
+/**
+ * Kladd's native menu, which the menu bar item opens, and the pill on right-click: what the
+ * session's state allows, the capture mode, past sessions, Settings, Quit. Built fresh each time,
+ * so it always matches the session.
+ */
+export class PillMenu extends Context.Service<
+  PillMenu,
+  {
+    readonly build: Effect.Effect<Menu>;
+    /** Pops it up at the pointer. */
+    readonly open: Effect.Effect<void>;
+  }
+>()("kladd/desktop/PillMenu") {}
 
 export const PillMenuLive = Layer.effect(
   PillMenu,
@@ -21,7 +30,7 @@ export const PillMenuLive = Layer.effect(
     // Menu clicks are Electron callbacks, so each action is forked on the app's runtime.
     const run = (effect: Effect.Effect<void>) => () => Effect.runForkWith(context)(effect);
 
-    const open = Effect.gen(function* () {
+    const build = Effect.gen(function* () {
       const state = Option.map(yield* sessions.current, sessionState);
       const clip = Option.flatten(yield* Stream.runHead(clips.changes));
       const overlay = yield* Stream.runHead(logging.changes);
@@ -61,7 +70,7 @@ export const PillMenuLive = Layer.effect(
                 { label: "Done logging", click: run(actions.finishLogging) },
               ],
       });
-      const menu = Menu.buildFromTemplate([
+      return Menu.buildFromTemplate([
         ...forState,
         { type: "separator" },
         // Opens it in any state: for trying app adapters in the app the user is in.
@@ -73,9 +82,11 @@ export const PillMenuLive = Layer.effect(
         { label: "Settings…", click: run(windows.show("settings")) },
         { label: "Quit Kladd", click: () => app.quit() },
       ]);
-      menu.popup();
-    }).pipe(Effect.withSpan("PillMenu.open"));
+    }).pipe(Effect.withSpan("PillMenu.build"));
 
-    return PillMenu.of({ open });
+    return PillMenu.of({
+      build,
+      open: build.pipe(Effect.map((menu) => menu.popup())),
+    });
   }),
 );

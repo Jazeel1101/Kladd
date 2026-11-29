@@ -23,8 +23,8 @@ export const Edge = Schema.Literals(["left", "right", "top", "bottom"]);
 export type Edge = typeof Edge.Type;
 
 /**
- * Where the pill's notch rests on screen (GLOSSARY: "pilleplass"), and the wall it is docked on, or
- * null while it floats. The pill sends it whenever it comes to rest.
+ * Where the pill rests on screen (GLOSSARY: "pilleplass"), and the wall it is docked on, or null
+ * while it floats. The capsule under the menu bar sends its logging-mode shape, on the top wall.
  */
 export const PillDock = Schema.Struct({ notch: Rect, wall: Schema.NullOr(Edge) });
 export type PillDock = typeof PillDock.Type;

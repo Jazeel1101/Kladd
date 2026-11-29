@@ -6,6 +6,7 @@ import { app } from "electron";
 import { Layer } from "effect";
 import { ElectronAppLive } from "./app";
 import { ClipShortcutLive } from "./clipShortcut";
+import { MenuBarLive } from "./menuBar";
 import { PillActionsLive } from "./pillActions";
 import { PillMenuLive } from "./pillMenu";
 import { PlatformLive } from "./platform";
@@ -17,7 +18,7 @@ import { OverlayWindowsLive, PillLive } from "./windows";
 
 /**
  * The only place layers are wired together. Read bottom-up:
- * Electron + OS + infra implement core's ports -> core use cases -> RPC server + pill.
+ * Electron + OS + infra implement core's ports -> core use cases -> RPC server, menu bar + pill.
  */
 const StorageConfigLive = Layer.succeed(
   StorageConfig,
@@ -44,6 +45,7 @@ const CoreLive = Sessions.layer.pipe(
 
 export const MainLive = Layer.mergeAll(
   PillLive,
+  MenuBarLive,
   UpdaterLive,
   RpcServerLive,
   ScreenshotShortcutLive,

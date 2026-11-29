@@ -4,7 +4,7 @@ import { WritingTarget } from "./WritingTarget";
 
 /**
  * What the logging overlay shows: the session's summary, or the log's settings, which the
- * pill's gear swaps in.
+ * pill's settings button swaps in.
  */
 export const LoggingPanel = Schema.Literals(["summary", "settings"]);
 export type LoggingPanel = typeof LoggingPanel.Type;

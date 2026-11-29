@@ -22,7 +22,6 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
       WatchPastSessions: () => sessions.past,
       WatchSummary: () => sessions.summary,
       WatchClip: () => Stream.map(clips.changes, Option.getOrNull),
-      StartSession: () => actions.start,
       EndSession: () => actions.end,
       FinishLogging: () => actions.finishLogging,
       TakeScreenshot: () => actions.screenshot,
@@ -35,9 +34,7 @@ export const RpcHandlersLive = KladdRpcs.toLayer(
       LandScreenshot: ({ id }) => screenshots.land(id),
       SetScreenshotSlot: ({ slot }) => screenshots.aimAt(slot),
       OpenPillMenu: () => pillMenu.open,
-      ShowWindow: ({ kind }) => windows.show(kind),
       HideWindow: ({ kind }) => windows.hide(kind),
-      MovePill: ({ position }) => windows.moveTo("pill", position),
       SetClickThrough: ({ kind, clickThrough }) => windows.setClickThrough(kind, clickThrough),
     };
   }),

@@ -30,13 +30,13 @@ interface Parts {
 }
 
 /**
- * Plays one flight and calls `done` once the screenshot rests in the slot of the pill's open tray. Returns a
+ * Plays one flight and calls `done` once the screenshot rests in its slot under the pill. Returns a
  * function that stops it.
  *
  * Every animation here is translate, scale or opacity, which the compositor runs on the GPU without
  * repainting the full-resolution screenshot. Radius, shadow or anything else that repaints drops
  * frames at this size, and runs Chromium out of tile memory, so parts of the screenshot don't draw.
- * The pill rounds its corners once it holds it (src/pill/useScreenshotIntake.tsx).
+ * The pill rounds its corners once it holds it (src/pill/RecordingPill.tsx).
  */
 const fly = (parts: Parts, flight: Flight, done: () => void) => {
   const { from, to } = flight;
@@ -94,8 +94,8 @@ const afterNextPaint = (f: () => void) => {
 
 /**
  * ScreenshotFlight: a click-through window over the whole display. A new screenshot starts covering
- * the screen exactly, so the screen seems to freeze, then flashes, lifts and springs into the tray
- * the pill slides out for it (a shared element transition), where the pill takes over. How it fits
+ * the screen exactly, so the screen seems to freeze, then flashes, lifts and springs to its slot
+ * under the pill's capsule (a shared element transition), where the pill takes over and drops it in. How it fits
  * together: docs/internals/screenshot-flight.md.
  */
 export const ScreenshotFlight = () => {
