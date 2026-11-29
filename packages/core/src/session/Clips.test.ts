@@ -17,6 +17,7 @@ import {
   SessionStoreTest,
   SummaryAgentTest,
   TranscriberTest,
+  VideoFramesTest,
 } from "../testing";
 import { Clips } from "./Clips";
 import { Sessions } from "./Sessions";
@@ -36,6 +37,7 @@ const kladdWith = (capture: ReturnType<typeof ClipCaptureTest>) =>
         SummaryAgentTest(),
         capture,
         OverlayWindowsTest,
+        VideoFramesTest(),
         SessionStoreTest(),
       ),
     ),

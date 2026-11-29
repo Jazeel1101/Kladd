@@ -5,7 +5,7 @@ import { Effect, FileSystem, Layer } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { runToolOk } from "./tools";
 
-/** Linux VideoFrames: one `ffmpeg` per frame. */
+/** Linux VideoFrames: one `ffmpeg` per frame, one `ffprobe` per duration. */
 export const VideoFramesLinux = Layer.effect(
   VideoFrames,
   Effect.gen(function* () {
@@ -36,6 +36,26 @@ export const VideoFramesLinux = Layer.effect(
       },
       Effect.mapError((reason) => new VideoFrameFailed({ reason })),
     );
-    return VideoFrames.of({ frameAt });
+    const duration = Effect.fn("VideoFramesLinux.duration")(
+      function* (media: string) {
+        // A file cut off by a crash has no total in its header; ffprobe then counts its fragments.
+        const { stdout } = yield* runToolOk(spawner, "ffprobe", [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "default=noprint_wrappers=1:nokey=1",
+          media,
+        ]);
+        const seconds = Number(stdout);
+        if (stdout === "" || !Number.isFinite(seconds)) {
+          return yield* Effect.fail(`no duration for ${media}: ${stdout}`);
+        }
+        return seconds;
+      },
+      Effect.mapError((reason) => new VideoFrameFailed({ reason })),
+    );
+    return VideoFrames.of({ frameAt, duration });
   }),
 );

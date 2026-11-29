@@ -13,6 +13,8 @@ import {
   type ScreenshotInfo,
   type SummaryFailed,
   type TranscriptionFailed,
+  clipFiles,
+  VideoFrameFailed,
   ScreenCapturePermissionDenied,
   ScreenshotId,
   type ScreenCapturePermission,
@@ -173,15 +175,22 @@ export const TranscriberTest = (language: string | TranscriptionFailed = "no") =
   );
 
 /**
- * In-memory store. Starts empty, or with `sessions`, oldest first, and their `screenshots`. Folders are `/sessions/<id>`,
- * clips `/sessions/<id>/clips/001`, screenshots `/sessions/<id>/screenshots/<id>.png`, with no sound
- * and no live files; SessionStoreFile's tests cover reading real ones.
+ * In-memory store. Starts empty, or with `sessions`, oldest first, their `screenshots` and
+ * `clips`. Folders are `/sessions/<id>`, clips `/sessions/<id>/clips/001`, screenshots
+ * `/sessions/<id>/screenshots/<id>.png`, with no sound and no live files but a clip's `media`;
+ * SessionStoreFile's tests cover reading real ones.
  */
 export const SessionStoreTest = (
   sessions: ReadonlyArray<Session> = [],
   screenshots: ReadonlyArray<ScreenshotInfo> = [],
   /** The `summary.md` of each session that has one, by session id. */
   summaries: Readonly<Record<string, string>> = {},
+  /** Clips earlier launches left, in order, and which of their media files exist. */
+  storedClips: ReadonlyArray<{
+    readonly session: SessionId;
+    readonly info: ClipInfo;
+    readonly media: ReadonlyArray<"video" | "audio">;
+  }> = [],
 ) =>
   Layer.effect(
     SessionStore,
@@ -191,7 +200,22 @@ export const SessionStoreTest = (
         new Map<string, Session>(sessions.map((session) => [folderOf(session.id), session])),
       );
       const overviews = yield* Ref.make(new Set<string>());
+      const inFolder = (folder: string) => (path: string) => path.startsWith(`${folder}/`);
       const clips = yield* Ref.make(new Map<string, ClipInfo>());
+      const media = new Map<string, ReadonlyArray<string>>();
+      for (const stored of storedClips) {
+        const folder = folderOf(stored.session);
+        yield* Ref.update(clips, (now) => {
+          const clip = `${folder}/${clipsFolder}/${clipName([...now.keys()].filter(inFolder(folder)).length + 1)}`;
+          media.set(
+            clip,
+            stored.media.map(
+              (file) => `${clip}/${file === "video" ? clipFiles.video : clipFiles.audio}`,
+            ),
+          );
+          return new Map(now).set(clip, stored.info);
+        });
+      }
       const shots = yield* Ref.make(
         new Map<string, ReadonlyArray<ScreenshotInfo>>(
           sessions.map((session) => [
@@ -207,7 +231,6 @@ export const SessionStoreTest = (
         );
       const set = (folder: string, saved: Session) =>
         Ref.update(all, (now) => new Map(now).set(folder, saved));
-      const inFolder = (folder: string) => (path: string) => path.startsWith(`${folder}/`);
       return SessionStore.of({
         list: Ref.get(all).pipe(
           Effect.map((saved) =>
@@ -256,6 +279,16 @@ export const SessionStoreTest = (
             const current = now.get(clip);
             return current === undefined ? now : new Map(now).set(clip, update(current));
           }),
+        unstopped: (folder) =>
+          Effect.map(Ref.get(clips), (now) =>
+            [...now]
+              .filter(([clip, info]) => inFolder(folder)(clip) && info.stoppedAt === null)
+              .map(([clip, info]) => ({
+                folder: clip,
+                startedAt: info.startedAt,
+                media: media.get(clip) ?? [],
+              })),
+          ),
         untranscribed: () => Effect.succeed([]),
         read: (folder) =>
           Effect.all({
@@ -442,8 +475,18 @@ export const SummaryAgentTest = (failure?: SummaryFailed) =>
     }),
   );
 
-/** Writes no file; every frame succeeds. */
-export const VideoFramesTest = Layer.succeed(
-  VideoFrames,
-  VideoFrames.of({ frameAt: () => Effect.void }),
-);
+/**
+ * Writes no file; every frame succeeds. A media file plays for its seconds in `durations`; any
+ * other doesn't play.
+ */
+export const VideoFramesTest = (durations: Readonly<Record<string, number>> = {}) =>
+  Layer.succeed(
+    VideoFrames,
+    VideoFrames.of({
+      frameAt: () => Effect.void,
+      duration: (media) =>
+        media in durations
+          ? Effect.succeed(durations[media]!)
+          : Effect.fail(new VideoFrameFailed({ reason: `${media} doesn't play` })),
+    }),
+  );

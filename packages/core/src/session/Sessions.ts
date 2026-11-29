@@ -73,8 +73,9 @@ const autoEndCheck = Duration.minutes(1);
  * resumes, and its pauses count neither in its time nor toward autoEndAt. Ending opens the logging
  * overlay; the pill's Done then marks the session logged. A session that ends holding nothing
  * (isEmptySession) is discarded instead: its folder goes, and the pill is idle again.
- * The session folder is the only record of a session, so an open session survives quitting: an
- * active manual one is resumed at launch, and one past autoEndAt ends then, without the overlay.
+ * The session folder is the only record of a session, so an open session survives quitting and
+ * crashes: an active manual one is resumed at launch, and one past autoEndAt ends then, without
+ * the overlay. A clip a crash cut off is kept, stopped where its files end (Clips.recover).
  * An ended folder left unfinished, such as by a crash or by an end before the model was ready, is
  * finished when Kladd opens and once the model is ready, when the active session's stopped clips
  * are transcribed too.
@@ -325,6 +326,8 @@ export class Sessions extends Context.Service<
       );
       if (unlogged !== undefined) {
         const { folder, session } = unlogged;
+        // Kladd isn't recording yet, so a clip with no stop time is one a crash cut off.
+        yield* clips.recover(folder);
         const now = yield* DateTime.now;
         const due = autoEndAt(session, capturesIn(yield* store.read(folder)));
         const overdue = due !== null && DateTime.isGreaterThanOrEqualTo(now, due);

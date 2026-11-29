@@ -19,6 +19,7 @@ import {
   SessionCaptureTest,
   TranscriberLog,
   TranscriberTest,
+  VideoFramesTest,
 } from "@kladd/core/testing";
 import {
   Session,
@@ -109,7 +110,13 @@ const kladdIn = (dataDir: string, transcriber: TranscriberLayer = TranscriberTes
       summaryAgent,
     ]),
     Layer.provideMerge(
-      Layer.mergeAll(SessionCaptureTest(), clipCapture, transcriber, OverlayWindowsTest),
+      Layer.mergeAll(
+        SessionCaptureTest(),
+        clipCapture,
+        transcriber,
+        OverlayWindowsTest,
+        VideoFramesTest(),
+      ),
     ),
     Layer.provideMerge(SessionStoreFile),
     Layer.provide(Layer.succeed(StorageConfig, StorageConfig.of({ dataDir, appVersion: "1.2.3" }))),
