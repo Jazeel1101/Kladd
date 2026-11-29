@@ -12,10 +12,10 @@
 
 ## How to use Kladd
 
-Kladd lives in your menu bar. During a session, a small capsule under the menu bar shows that it is recording.
+Kladd lives in your menu bar, which shows the session's time while it records. Nothing else stays on your screen.
 
 1. **Start a session** from Kladd's menu bar item.
-2. **Work as usual.** The capsule shows a red dot and the time. Point at it, or use the menu, to take a screenshot (`⌃⇧C`), record a clip and talk about what you are doing (`⌥⇧C`), or end the session. During a clip, hold `⇧` and move the pointer to draw on the screen.
+2. **Work as usual.** From the menu or the keyboard, take a screenshot (`⌃⇧C`) or record a clip and talk about what you are doing (`⌥⇧C`). While a clip records, a small capsule under the menu bar shows its time and a Finish button; hold `⇧` and move the pointer to draw on the screen.
 3. **End the session.** Kladd writes a summary of what you did, using your own LLM key or subscription, and shows it under the capsule. Write your log from it, then press Done.
 
 ## Development
