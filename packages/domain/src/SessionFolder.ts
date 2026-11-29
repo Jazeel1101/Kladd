@@ -189,7 +189,7 @@ export class TranscriptionFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("TranscriptionFailed", { reason: Schema.String }) {}
 
-/** A frame could not be taken from a video: no such file, or `t` past its end. */
+/** A frame or a length could not be read from a clip's media: no such file, or `t` past its end. */
 export class VideoFrameFailed extends Schema.TaggedError<
   VideoFrameFailed,
   { readonly brand: unique symbol }

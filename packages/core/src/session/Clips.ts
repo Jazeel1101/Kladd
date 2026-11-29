@@ -16,6 +16,7 @@ import {
 import { ClipCapture, type ClipCaptureHandle } from "../ports/ClipCapture";
 import { SessionStore } from "../ports/SessionStore";
 import { Transcriber } from "../ports/Transcriber";
+import { VideoFrames } from "../ports/VideoFrames";
 
 /** The clip being recorded. */
 interface Running {
@@ -56,6 +57,12 @@ export class Clips extends Context.Service<
      */
     readonly end: Effect.Effect<void>;
     /**
+     * For Sessions at launch, before begin: gives every clip of `folder` that a crash or force
+     * quit cut off a stop time, where its video ends, or its sound without one. Removes such a clip
+     * if it recorded neither, and leaves one whose files don't play as it is.
+     */
+    readonly recover: (folder: string) => Effect.Effect<void>;
+    /**
      * Transcribes every clip of a session folder that has sound and no transcript, and stores its
      * language. Skips the clip starting or recording. Waits for a transcription already running,
      * and skips a clip it finished. A failed transcription is logged, and leaves the clip
@@ -70,6 +77,7 @@ export class Clips extends Context.Service<
       const capture = yield* ClipCapture;
       const store = yield* SessionStore;
       const transcriber = yield* Transcriber;
+      const media = yield* VideoFrames;
       const session = yield* Ref.make(Option.none<Session>());
       const running = yield* SubscriptionRef.make(Option.none<Running>());
       // The clip folder from createClip until it has stopped, which transcription leaves alone.
@@ -162,8 +170,41 @@ export class Clips extends Context.Service<
         );
       }).pipe(exclusive, Effect.withSpan("Clips.toggle"));
 
+      const recover = Effect.fn("Clips.recover")(function* (folder: string) {
+        for (const clip of yield* store.unstopped(folder)) {
+          // Only the last clip can have recorded nothing: one at a time, and this runs before begin.
+          if (clip.media.length === 0) {
+            yield* Effect.logWarning(
+              "Removed a clip a crash cut off before it recorded",
+              clip.folder,
+            );
+            yield* store.removeClip(clip.folder);
+            continue;
+          }
+          const seconds = yield* Effect.firstSuccessOf(clip.media.map(media.duration)).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning(
+                "Could not tell where a clip cut off by a crash ends",
+                error.reason,
+              ),
+            ),
+            Effect.option,
+          );
+          if (Option.isNone(seconds)) continue;
+          const stoppedAt = DateTime.add(clip.startedAt, {
+            milliseconds: Math.round(seconds.value * 1000),
+          });
+          yield* store.updateClip(clip.folder, (info) => ({ ...info, stoppedAt }));
+          yield* Effect.logInfo(
+            `Recovered a clip cut off by a crash, ${seconds.value} s long`,
+            clip.folder,
+          );
+        }
+      });
+
       return Clips.of({
         toggle,
+        recover,
         changes: SubscriptionRef.changes(running).pipe(
           Stream.map(Option.map((clip) => clip.startedAt)),
         ),

@@ -158,6 +158,29 @@ describe("SessionStoreFile", () => {
     }).pipe(Effect.provide(inTempDir)),
   );
 
+  it.effect("unstopped lists the clips with no stop time, with their media files video first", () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore;
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* store.create(session);
+      const startedAt = DateTime.makeUnsafe("2026-11-24T13:05:00Z");
+      const stopped = yield* store.createClip(folder, {
+        startedAt,
+        stoppedAt: DateTime.makeUnsafe("2026-11-24T13:06:00Z"),
+        language: null,
+      });
+      yield* fs.writeFileString(`${stopped}/screen.mp4`, "");
+      const cut = yield* store.createClip(folder, { startedAt, stoppedAt: null, language: null });
+      yield* fs.writeFileString(`${cut}/audio.m4a`, "");
+      yield* fs.writeFileString(`${cut}/screen.mp4`, "");
+      const empty = yield* store.createClip(folder, { startedAt, stoppedAt: null, language: null });
+      assert.deepStrictEqual(yield* store.unstopped(folder), [
+        { folder: cut, startedAt, media: [`${cut}/screen.mp4`, `${cut}/audio.m4a`] },
+        { folder: empty, startedAt, media: [] },
+      ]);
+    }).pipe(Effect.provide(inTempDir)),
+  );
+
   it.effect(
     "clips are numbered in order, and only one with sound and no transcript is untranscribed",
     () =>

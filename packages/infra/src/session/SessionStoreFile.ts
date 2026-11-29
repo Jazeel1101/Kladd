@@ -1,4 +1,9 @@
-import { SessionStore, type StoredSession, type UntranscribedClip } from "@kladd/core";
+import {
+  SessionStore,
+  type StoredSession,
+  type UnstoppedClip,
+  type UntranscribedClip,
+} from "@kladd/core";
 import {
   ClipInfo,
   Mark,
@@ -182,6 +187,23 @@ export const SessionStoreFile = Layer.effect(
       return found;
     }, Effect.orDie);
 
+    const unstopped = Effect.fn("SessionStoreFile.unstopped")(function* (folder: string) {
+      const found: Array<UnstoppedClip> = [];
+      for (const clip of yield* clipFolders(folder)) {
+        const info = yield* readClip(clip).pipe(
+          Effect.tapError((error) => Effect.logWarning(`Could not read the clip ${clip}`, error)),
+          Effect.option,
+        );
+        if (Option.isNone(info) || info.value.stoppedAt !== null) continue;
+        const media: Array<string> = [];
+        for (const file of [clipFiles.video, clipFiles.audio]) {
+          if (yield* fs.exists(path.join(clip, file))) media.push(path.join(clip, file));
+        }
+        found.push({ folder: clip, startedAt: info.value.startedAt, media });
+      }
+      return found;
+    }, Effect.orDie);
+
     const finished = Effect.fn("SessionStoreFile.finished")(function* (folder: string) {
       return (
         (yield* fs.exists(path.join(folder, sessionFiles.overview))) &&
@@ -293,6 +315,7 @@ export const SessionStoreFile = Layer.effect(
       createClip,
       removeClip,
       updateClip,
+      unstopped,
       untranscribed,
       read,
       writeOverview,
