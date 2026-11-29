@@ -31,6 +31,7 @@ import {
   SummaryAgentTest,
   TranscriberLog,
   TranscriberTest,
+  VideoFramesTest,
 } from "../testing";
 import { Clips } from "./Clips";
 import { Sessions } from "./Sessions";
@@ -46,6 +47,9 @@ const kladd = (
     readonly summary?: ReturnType<typeof SummaryAgentTest>;
     /** The `summary.md` the store reports for each session id. */
     readonly summaries?: Readonly<Record<string, string>>;
+    readonly clips?: Parameters<typeof SessionStoreTest>[3];
+    /** How long each media file plays. */
+    readonly durations?: Readonly<Record<string, number>>;
   } = {},
 ) =>
   Sessions.layer.pipe(
@@ -62,7 +66,8 @@ const kladd = (
         TranscriberTest(),
         options.summary ?? SummaryAgentTest(),
         ClipCaptureTest(),
-        SessionStoreTest(options.stored, options.screenshots, options.summaries),
+        VideoFramesTest(options.durations),
+        SessionStoreTest(options.stored, options.screenshots, options.summaries, options.clips),
       ),
     ),
   );
@@ -572,6 +577,133 @@ describe("Sessions", () => {
         assert.isTrue(Option.isNone(yield* (yield* Sessions).current));
         assert.deepStrictEqual(yield* (yield* SessionStore).list, []);
       }).pipe(Effect.provide(kladd({ stored: [stored("left")] })));
+    }),
+  );
+
+  it.effect(
+    "a clip a crash cut off is kept, stopped where its video ends, and the session resumes",
+    () =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual(yield* state, Option.some("active"));
+        const { clips } = yield* (yield* SessionStore).read("/sessions/left");
+        assert.deepStrictEqual(
+          clips.map((clip) => [clip.name, clip.info.stoppedAt]),
+          [["001", DateTime.makeUnsafe(60_000 + 754_500)]],
+        );
+        // The next clip takes the next name.
+        yield* Effect.andThen((yield* Clips).toggle, (yield* Clips).toggle);
+        const after = yield* (yield* SessionStore).read("/sessions/left");
+        assert.deepStrictEqual(
+          after.clips.map((clip) => clip.name),
+          ["001", "002"],
+        );
+      }).pipe(
+        Effect.provide(
+          kladd({
+            stored: [stored("left")],
+            clips: [
+              {
+                session: SessionId.make("left"),
+                info: { startedAt: DateTime.makeUnsafe(60_000), stoppedAt: null, language: null },
+                media: ["video", "audio"],
+              },
+            ],
+            durations: {
+              "/sessions/left/clips/001/screen.mp4": 754.5,
+              "/sessions/left/clips/001/audio.m4a": 755.1,
+            },
+          }),
+        ),
+      ),
+  );
+
+  it.effect("a cut-off clip whose video doesn't play stops where its sound ends", () =>
+    Effect.gen(function* () {
+      const { clips } = yield* (yield* SessionStore).read("/sessions/left");
+      assert.deepStrictEqual(
+        clips.map((clip) => clip.info.stoppedAt),
+        [DateTime.makeUnsafe(12_000)],
+      );
+    }).pipe(
+      Effect.provide(
+        kladd({
+          stored: [stored("left")],
+          clips: [
+            {
+              session: SessionId.make("left"),
+              info: { startedAt: DateTime.makeUnsafe(0), stoppedAt: null, language: null },
+              media: ["video", "audio"],
+            },
+          ],
+          durations: { "/sessions/left/clips/001/audio.m4a": 12 },
+        }),
+      ),
+    ),
+  );
+
+  it.effect(
+    "a cut-off clip that recorded nothing is removed; one whose files don't play is kept",
+    () =>
+      Effect.gen(function* () {
+        const { clips } = yield* (yield* SessionStore).read("/sessions/left");
+        assert.deepStrictEqual(
+          clips.map((clip) => [clip.name, clip.info.stoppedAt]),
+          [["001", null]],
+        );
+      }).pipe(
+        Effect.provide(
+          kladd({
+            stored: [stored("left")],
+            clips: [
+              {
+                session: SessionId.make("left"),
+                info: { startedAt: DateTime.makeUnsafe(0), stoppedAt: null, language: null },
+                media: ["video"],
+              },
+              {
+                session: SessionId.make("left"),
+                info: { startedAt: DateTime.makeUnsafe(5000), stoppedAt: null, language: null },
+                media: [],
+              },
+            ],
+          }),
+        ),
+      ),
+  );
+
+  it.effect("a crash-cut clip in a session past its end is recovered before the session ends", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("20 hours");
+      yield* Effect.gen(function* () {
+        const ended = Option.getOrThrow(yield* (yield* Sessions).current);
+        // Auto end counts from the clip's recovered stop, 7 h + 30 min, an hour after it.
+        assert.deepStrictEqual(ended.endedAt, DateTime.makeUnsafe((7.5 + 1) * 3600 * 1000));
+        const input = yield* (yield* SessionStore).read("/sessions/left");
+        assert.deepStrictEqual(
+          input.clips.map((clip) => clip.info.stoppedAt),
+          [DateTime.makeUnsafe(7.5 * 3600 * 1000)],
+        );
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual(yield* Ref.get(yield* SummaryAgentLog), ["/sessions/left"]);
+      }).pipe(
+        Effect.provide(
+          kladd({
+            stored: [stored("left")],
+            clips: [
+              {
+                session: SessionId.make("left"),
+                info: {
+                  startedAt: DateTime.makeUnsafe(7 * 3600 * 1000),
+                  stoppedAt: null,
+                  language: null,
+                },
+                media: ["video"],
+              },
+            ],
+            durations: { "/sessions/left/clips/001/screen.mp4": 1800 },
+          }),
+        ),
+      );
     }),
   );
 

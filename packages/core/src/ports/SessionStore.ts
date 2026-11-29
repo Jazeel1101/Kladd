@@ -6,7 +6,7 @@ import type {
   Session,
   SessionId,
 } from "@kladd/domain";
-import { Context, type Effect, type Option } from "effect";
+import { Context, type DateTime, type Effect, type Option } from "effect";
 
 /** A session and the folder it is written to. */
 export interface StoredSession {
@@ -19,6 +19,14 @@ export interface UntranscribedClip {
   readonly folder: string;
   readonly audio: string;
   readonly transcript: string;
+}
+
+/** A clip with no stop time: one a crash or force quit cut off while it recorded. */
+export interface UnstoppedClip {
+  readonly folder: string;
+  readonly startedAt: DateTime.Utc;
+  /** Its `screen.mp4` and `audio.m4a` that exist, video first. */
+  readonly media: ReadonlyArray<string>;
 }
 
 /**
@@ -62,6 +70,8 @@ export class SessionStore extends Context.Service<
       clip: string,
       update: (info: ClipInfo) => ClipInfo,
     ) => Effect.Effect<void>;
+    /** The session folder's clips with no `stoppedAt` in `clip.json`, in order. */
+    readonly unstopped: (folder: string) => Effect.Effect<ReadonlyArray<UnstoppedClip>>;
     /** The session folder's clips with `audio.m4a` and no `transcript.jsonl`, in order. */
     readonly untranscribed: (folder: string) => Effect.Effect<ReadonlyArray<UntranscribedClip>>;
     /**

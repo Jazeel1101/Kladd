@@ -28,6 +28,9 @@ export const VideoFramesDarwin = (helper: CaptureHelper) =>
           return yield* new VideoFrameFailed({ reason: describeFailure(result) });
         }
       });
-      return VideoFrames.of({ frameAt });
+      // The helper has no command for it yet, so a clip a crash cut off keeps no stop time.
+      const duration = (media: string) =>
+        Effect.fail(new VideoFrameFailed({ reason: `no duration for ${media} on macOS yet` }));
+      return VideoFrames.of({ frameAt, duration });
     }),
   );
