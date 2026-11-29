@@ -10,6 +10,13 @@ const shared = {
 } satisfies UserConfig["pack"];
 
 export default defineConfig({
+  run: {
+    tasks: {
+      // Not cached: a cached task runs under vite-plus's file tracker, which it preloads into every
+      // child, and on Linux that kills Electron's zygote at start.
+      dev: { command: "node scripts/dev.ts", cache: false },
+    },
+  },
   pack: [
     { ...shared, entry: { index: "src/main/index.ts" }, outDir: "dist/main", format: "esm" },
     // Sandboxed preloads must be CommonJS.

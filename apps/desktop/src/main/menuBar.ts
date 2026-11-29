@@ -34,8 +34,10 @@ export const MenuBarLive = Layer.effectDiscard(
     const logging = yield* LoggingOverlay;
     const menu = yield* PillMenu;
 
-    const idle = icon("trayTemplate");
-    idle.setTemplateImage(true);
+    // macOS tints a black template image to the menu bar; other trays show the image as it is,
+    // most often on a dark bar.
+    const idle = icon(process.platform === "darwin" ? "trayTemplate" : "trayLight");
+    idle.setTemplateImage(process.platform === "darwin");
     const recording = icon("trayRecording");
     const tray = yield* Effect.acquireRelease(
       Effect.sync(() => new Tray(idle)),

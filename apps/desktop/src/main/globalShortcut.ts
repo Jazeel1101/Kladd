@@ -1,5 +1,6 @@
+import { hyprlandShortcut, onHyprland } from "@kladd/platform-linux";
 import { dialog, globalShortcut } from "electron";
-import { Effect, type Scope } from "effect";
+import { Effect, type Scope, Stream } from "effect";
 
 /** The dialog for a failed shortcut action, by error tag. */
 export const captureErrorMessage = (
@@ -32,6 +33,18 @@ export const registerShortcut = Effect.fn("registerShortcut")(function* <
     Effect.asVoid,
     Effect.catch((error) => Effect.sync(() => dialog.showErrorBox("Kladd", message(error)))),
   );
+  // Electron's shortcuts are X11 grabs on Linux, which miss keys typed into Wayland apps.
+  if (process.platform === "linux" && onHyprland()) {
+    const scope = yield* Effect.scope;
+    yield* hyprlandShortcut(accelerator).pipe(
+      Stream.runForEach(() => Effect.forkIn(run, scope)),
+      Effect.catch((reason) =>
+        Effect.logWarning(`Could not bind ${accelerator} in Hyprland; ${what} are off`, reason),
+      ),
+      Effect.forkScoped,
+    );
+    return;
+  }
   const registered = yield* Effect.acquireRelease(
     Effect.sync(() => globalShortcut.register(accelerator, () => Effect.runForkWith(context)(run))),
     () => Effect.sync(() => globalShortcut.unregister(accelerator)),

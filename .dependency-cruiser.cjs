@@ -52,6 +52,13 @@ const packages = {
     node: true,
     hint: "platform-darwin implements core's ports for macOS. It must not depend on infra, contract or apps.",
   },
+  "platform-linux": {
+    dir: "packages/platform-linux",
+    workspace: ["core", "domain"],
+    npm: "any",
+    node: true,
+    hint: "platform-linux implements core's ports for Linux. It must not depend on infra, contract or apps.",
+  },
   "rpc-electron": {
     dir: "packages/rpc-electron",
     workspace: [],
@@ -75,6 +82,7 @@ const packages = {
       "domain",
       "infra",
       "platform-darwin",
+      "platform-linux",
       "rpc-electron",
     ],
     npm: "any",

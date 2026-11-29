@@ -14,6 +14,13 @@ import {
   TranscriberDarwin,
   VideoFramesDarwin,
 } from "@kladd/platform-darwin";
+import {
+  FocusTrackerLinux,
+  ScreenCaptureLinux,
+  SessionCaptureLinux,
+  TranscriberLinux,
+  VideoFramesLinux,
+} from "@kladd/platform-linux";
 import { app } from "electron";
 import { Effect, Layer } from "effect";
 
@@ -38,6 +45,17 @@ const captureHelper = () => ({
  */
 export const PlatformLive = Layer.unwrap(
   Effect.sync(() => {
+    if (process.platform === "linux") {
+      return Layer.mergeAll(
+        ScreenCaptureLinux,
+        SessionCaptureLinux,
+        // Kladd's XWayland windows belong to its main process.
+        FocusTrackerLinux(process.pid),
+        // The student's own whisper.cpp model, if any: Kladd downloads none on Linux.
+        TranscriberLinux(join(app.getPath("userData"), "models")),
+        VideoFramesLinux,
+      );
+    }
     if (process.platform !== "darwin") {
       return Layer.mergeAll(
         Layer.effect(ScreenCapture, unsupported),

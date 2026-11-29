@@ -44,6 +44,7 @@ The UI reaches main only through `KladdRpcs` over MessagePorts (`docs/internals/
 | `packages/core`            | Use cases, and the ports (interfaces) they need                 |
 | `packages/infra`           | Port implementations that work on any OS (files, IDs, LLM)      |
 | `packages/platform-darwin` | Port implementations for macOS, via the Swift helper            |
+| `packages/platform-linux`  | Port implementations for Linux (Hyprland), via CLI tools        |
 | `packages/adapters`        | One pure adapter per supported app (what the student writes in) |
 | `packages/rpc-electron`    | MessagePort transport for Effect RPC                            |
 | `apps/desktop`             | Electron main + preload; the only place layers are wired        |
