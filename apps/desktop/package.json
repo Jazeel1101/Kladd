@@ -6,7 +6,6 @@
   "type": "module",
   "main": "dist/main/index.mjs",
   "scripts": {
-    "dev": "node scripts/dev.ts",
     "build": "vp pack",
     "package": "vp pack && vp run @kladd/ui#build && vp run @kladd/platform-darwin#build:native && electron-builder --config electron-builder.yml",
     "signing:setup": "sh scripts/create-signing-identity.sh",
@@ -23,6 +22,7 @@
     "@kladd/domain": "workspace:*",
     "@kladd/infra": "workspace:*",
     "@kladd/platform-darwin": "workspace:*",
+    "@kladd/platform-linux": "workspace:*",
     "@kladd/rpc-electron": "workspace:*",
     "@types/node": "catalog:",
     "effect": "catalog:",
