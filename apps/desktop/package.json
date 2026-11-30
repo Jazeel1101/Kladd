@@ -12,6 +12,8 @@
     "typecheck": "effect-tsgo tsc -p tsconfig.json && effect-tsgo tsc -p tsconfig.preload.json"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "catalog:",
+    "@agentclientprotocol/codex-acp": "catalog:",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {

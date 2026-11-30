@@ -237,7 +237,9 @@ describe("Sessions", () => {
       assert.deepStrictEqual(yield* state, Option.some("ended"));
     }).pipe(
       Effect.provide(
-        kladd({ summary: SummaryAgentTest(new SummaryFailed({ reason: "claude is missing" })) }),
+        kladd({
+          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+        }),
       ),
     ),
   );
@@ -289,7 +291,9 @@ describe("Sessions", () => {
       });
     }).pipe(
       Effect.provide(
-        kladd({ summary: SummaryAgentTest(new SummaryFailed({ reason: "claude is missing" })) }),
+        kladd({
+          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+        }),
       ),
     ),
   );
