@@ -104,6 +104,9 @@ let step = CMTime(value: 1, timescale: videoFps)
   #expect(SessionCommand("screenshot shot.png") == nil)
   #expect(SessionCommand("clip-start ") == nil)
   #expect(SessionCommand("clip-stop now") == nil)
+  #expect(SessionCommand("annotate on") == .annotate(true))
+  #expect(SessionCommand("annotate off") == .annotate(false))
+  #expect(SessionCommand("annotate") == nil)
   #expect(SessionCommand("") == nil)
 }
 

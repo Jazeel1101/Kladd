@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { CodingAgents, SummaryAgent } from "@kladd/core";
 import { CodingAgentsLog, CodingAgentsTest, VideoFramesTest } from "@kladd/core/testing";
-import { CodingAgentFailed, summaryAgent } from "@kladd/domain";
+import { type AgentActivity, CodingAgentFailed, summaryAgent } from "@kladd/domain";
 import { Deferred, Effect, Fiber, FileSystem, Layer, Ref } from "effect";
 import { SummaryAgentLive } from "./SummaryAgentLive";
 
@@ -11,11 +11,13 @@ const summarize = (agents: ReturnType<typeof CodingAgentsTest>, before?: string)
     const fs = yield* FileSystem.FileSystem;
     const folder = yield* fs.makeTempDirectoryScoped();
     if (before !== undefined) yield* fs.writeFileString(`${folder}/summary.md`, before);
-    const result = yield* Effect.flatMap(SummaryAgent, (agent) => agent.summarize(folder)).pipe(
-      Effect.result,
-    );
+    const told = yield* Ref.make<ReadonlyArray<AgentActivity>>([]);
+    const result = yield* Effect.flatMap(SummaryAgent, (agent) =>
+      agent.summarize(folder, (activity) => Ref.update(told, (all) => [...all, activity])),
+    ).pipe(Effect.result);
     const prompts = yield* Ref.get(yield* CodingAgentsLog);
-    return { folder, result, prompts, kept: yield* fs.exists(`${folder}/summary.md`) };
+    const activities = yield* Ref.get(told);
+    return { folder, result, prompts, activities, kept: yield* fs.exists(`${folder}/summary.md`) };
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -44,6 +46,15 @@ describe("SummaryAgentLive", () => {
     }),
   );
 
+  it.effect("tells of each file the agent reads or edits", () =>
+    Effect.gen(function* () {
+      const { folder, activities } = yield* summarize(
+        CodingAgentsTest(undefined, [{ kind: "read", path: "overview.md" }]),
+      );
+      assert.deepStrictEqual(activities, [{ kind: "read", path: `${folder}/overview.md` }]);
+    }),
+  );
+
   it.effect("fails when the agent writes no summary.md", () =>
     Effect.gen(function* () {
       const { result } = yield* summarize(CodingAgentsTest());
@@ -62,7 +73,12 @@ describe("SummaryAgentLive", () => {
   it.effect("removes a partial summary.md when the agent fails, and says why", () =>
     Effect.gen(function* () {
       const { result, kept } = yield* summarize(
-        CodingAgentsTest(new CodingAgentFailed({ reason: "Claude Code is not installed" })),
+        CodingAgentsTest(
+          new CodingAgentFailed({
+            failure: "not-installed",
+            reason: "Claude Code is not installed",
+          }),
+        ),
         "# Half",
       );
       assert.strictEqual(
@@ -95,7 +111,7 @@ describe("SummaryAgentLive", () => {
           }),
         );
         const summarizing = yield* Effect.flatMap(SummaryAgent, (agent) =>
-          agent.summarize(folder),
+          agent.summarize(folder, () => Effect.void),
         ).pipe(
           Effect.provide(SummaryAgentLive.pipe(Layer.provide([stuck, VideoFramesTest()]))),
           Effect.forkChild,

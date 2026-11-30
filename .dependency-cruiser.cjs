@@ -101,6 +101,8 @@ const npmTypes = [
   "npm-unknown",
 ];
 const tests = "\\.test\\.tsx?$";
+// The design canvas (apps/ui/src/canvas) draws the menu bar with the app's own tray icons.
+const trayIcons = "^apps/desktop/assets/tray[A-Za-z]*@2x\\.png$";
 const dirs = Object.values(packages).map((p) => p.dir.replace(/^(apps|packages)\//, ""));
 
 /** @type {import("dependency-cruiser").IForbiddenRuleType[]} */
@@ -118,7 +120,7 @@ const perPackage = Object.entries(packages).flatMap(([name, p]) => {
       severity: "error",
       comment: `${name} may import ${allowedList}. ${p.hint}`,
       from: { path: `^${self}/` },
-      to: { path: "^(apps|packages)/", pathNot: `^(${allowedDirs.join("|")})/` },
+      to: { path: "^(apps|packages)/", pathNot: [`^(${allowedDirs.join("|")})/`, trayIcons] },
     },
   ];
   if (p.npm !== "any") {
@@ -183,7 +185,11 @@ module.exports = {
       comment:
         'Import other workspace packages by name ("@kladd/core"), never by relative path. Add it to package.json with "workspace:*" if it is missing.',
       from: { path: "^(apps|packages)/([^/]+)/" },
-      to: { path: "^(apps|packages)/", pathNot: "^$1/$2/", dependencyTypes: ["local"] },
+      to: {
+        path: "^(apps|packages)/",
+        pathNot: ["^$1/$2/", trayIcons],
+        dependencyTypes: ["local"],
+      },
     },
     {
       name: "no-circular",
@@ -212,7 +218,8 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: { path: "(^|/)(dist|release|\\.build)/" },
+    // scripts/ are dev tooling run by Node, like the vite configs.
+    exclude: { path: "(^|/)(dist|dist-canvas|release|\\.build|scripts)/" },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.base.json" },
     combinedDependencies: false,

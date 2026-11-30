@@ -9,7 +9,7 @@ import {
   isPaused,
   sessionState,
 } from "@kladd/domain";
-import { DateTime, Effect, Exit, Layer, Option, Ref, Scope, Stream } from "effect";
+import { DateTime, Effect, Exit, Fiber, Layer, Option, Ref, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { LoggingOverlay } from "../logging/LoggingOverlay";
 import type { ScreenCapture } from "../ports/ScreenCapture";
@@ -74,6 +74,15 @@ const kladd = (
   );
 
 const broken = new ScreenCaptureFailed({ reason: "helper crashed" });
+
+const notInstalled = new SummaryFailed({
+  failure: "not-installed",
+  reason: "Claude Code is not installed",
+});
+
+const summaryNow = Effect.gen(function* () {
+  return Option.getOrNull(yield* Stream.runHead((yield* Sessions).summary));
+});
 
 /** Accessibility is missing, and the user leaves its prompt open. */
 const promptLeftOpen = FocusTrackerTest(undefined, {
@@ -253,7 +262,7 @@ describe("Sessions", () => {
     }).pipe(
       Effect.provide(
         kladd({
-          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+          summary: SummaryAgentTest(notInstalled),
         }),
       ),
     ),
@@ -294,23 +303,88 @@ describe("Sessions", () => {
     ),
   );
 
-  it.effect("the summary failed when finishing leaves no summary.md", () =>
+  it.effect("a failed summary says why, with the agent's own reason", () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions;
       yield* sessions.start("manual");
       yield* shoot;
       yield* sessions.end;
       yield* TestClock.adjust("1 second");
-      assert.deepStrictEqual(Option.getOrNull(yield* Stream.runHead(sessions.summary)), {
+      assert.deepStrictEqual(yield* summaryNow, {
         _tag: "Failed",
+        cause: "not-installed",
+        reason: "Claude Code is not installed",
       });
+    }).pipe(Effect.provide(kladd({ summary: SummaryAgentTest(notInstalled) }))),
+  );
+
+  it.effect("the summary shows the agent's steps as it writes", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      const seen = yield* sessions.summary.pipe(
+        Stream.takeUntil((status) => status?._tag === "Failed"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      yield* sessions.start("manual");
+      yield* shoot;
+      yield* sessions.end;
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual((yield* Fiber.join(seen)).slice(1, -1), [
+        { _tag: "Writing", steps: [] },
+        { _tag: "Writing", steps: [{ _tag: "Read" }] },
+        { _tag: "Writing", steps: [{ _tag: "Read" }, { _tag: "Screenshots", count: 1 }] },
+        { _tag: "Writing", steps: [{ _tag: "Read" }, { _tag: "Screenshots", count: 2 }] },
+      ]);
     }).pipe(
       Effect.provide(
         kladd({
-          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+          summary: SummaryAgentTest(notInstalled, [
+            { kind: "read", path: "overview.md" },
+            { kind: "read", path: "session.json" },
+            { kind: "read", path: "screenshots/a.png" },
+            { kind: "read", path: "screenshots/b.png" },
+          ]),
         }),
       ),
     ),
+  );
+
+  it.effect("retrySummary writes a failed summary again, and shows it being written", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      yield* sessions.start("manual");
+      yield* shoot;
+      yield* sessions.end;
+      yield* TestClock.adjust("1 second");
+      const asked = Effect.map(
+        Effect.flatMap(SummaryAgentLog, Ref.get),
+        (folders) => folders.length,
+      );
+      const before = yield* asked;
+      yield* sessions.retrySummary;
+      assert.deepStrictEqual(yield* summaryNow, { _tag: "Writing", steps: [] });
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual((yield* summaryNow)?._tag, "Failed");
+      assert.strictEqual(yield* asked, before + 1);
+    }).pipe(Effect.provide(kladd({ summary: SummaryAgentTest(notInstalled) }))),
+  );
+
+  it.effect("retrySummary does nothing unless the summary failed", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions;
+      yield* sessions.retrySummary;
+      assert.isNull(yield* summaryNow);
+      yield* sessions.start("manual");
+      yield* shoot;
+      yield* sessions.end;
+      yield* TestClock.adjust("1 second");
+      yield* sessions.retrySummary;
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* summaryNow, { _tag: "Written", text: "# Økt" });
+      assert.deepStrictEqual(yield* Ref.get(yield* SummaryAgentLog), []);
+    }).pipe(Effect.provide(kladd({ summaries: { "session-1": "# Økt" } }))),
   );
 
   it.effect("finishLogging marks the session logged, closes the overlay and allows a new one", () =>

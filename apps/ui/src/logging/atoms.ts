@@ -1,7 +1,7 @@
 import { Effect, Stream } from "effect";
 import { KladdClient } from "../rpc";
 
-/** The logging overlay: open or not, its panel, and the writing target. */
+/** The logging overlay: open or not, and the writing target. */
 export const loggingOverlayAtom = KladdClient.runtime.atom(
   Stream.unwrap(
     KladdClient.use((client) => Effect.succeed(client("WatchLoggingOverlay", undefined))),
@@ -13,6 +13,7 @@ export const summaryAtom = KladdClient.runtime.atom(
   Stream.unwrap(KladdClient.use((client) => Effect.succeed(client("WatchSummary", undefined)))),
 );
 
-/** Use each with `{ payload: undefined }`. */
-export const toggleLoggingOverlayAtom = KladdClient.mutation("ToggleLoggingOverlay");
-export const toggleLogSettingsAtom = KladdClient.mutation("ToggleLogSettings");
+/** Writes the failed summary again. Use with `{ payload: undefined }`. */
+export const retrySummaryAtom = KladdClient.mutation("RetrySummary");
+/** Puts a screenshot on the clipboard. Use with `{ payload: { session, id } }`. */
+export const copyScreenshotAtom = KladdClient.mutation("CopyScreenshot");

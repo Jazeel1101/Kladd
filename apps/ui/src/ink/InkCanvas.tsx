@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type InkPoint, inkColor, inkFade, inkHold, inkWidth } from "@kladd/domain";
+import { type InkFrame, type InkPoint, inkColor, inkFade, inkHold, inkWidth } from "@kladd/domain";
 import { AsyncResult } from "effect/reactivity";
 import { inkAtom } from "./atoms";
 
@@ -32,12 +32,8 @@ const fade = (path: SVGPathElement | null) => {
   );
 };
 
-/**
- * InkCanvas: the strokes of a clip over the whole main display, which its video records. The
- * window never takes the pointer or focus (windows.ts), and main hides it while it is empty.
- */
-export function InkCanvas() {
-  const frame = AsyncResult.getOrElse(useAtomValue(inkAtom), () => null);
+/** The strokes as they look: the live one, and the let-go ones as they fade. */
+export const InkView = ({ frame }: { readonly frame: InkFrame | null }) => {
   const stroke = {
     fill: "none",
     stroke: inkColor,
@@ -46,11 +42,23 @@ export function InkCanvas() {
     strokeLinejoin: "round",
   } as const;
   return (
-    <svg className="pointer-events-none fixed inset-0 size-full">
+    <svg className="pointer-events-none absolute inset-0 size-full">
       {frame?.fading.map(({ id, points }) => (
         <path key={id} ref={fade} d={pathOf(points)} {...stroke} />
       ))}
       {frame?.live != null && <path d={pathOf(frame.live)} {...stroke} />}
     </svg>
+  );
+};
+
+/**
+ * InkCanvas: the strokes of a clip over the whole main display, which its video records. The
+ * window never takes the pointer or focus (windows.ts), and main hides it while it is empty.
+ */
+export function InkCanvas() {
+  return (
+    <div className="fixed inset-0">
+      <InkView frame={AsyncResult.getOrElse(useAtomValue(inkAtom), () => null)} />
+    </div>
   );
 }

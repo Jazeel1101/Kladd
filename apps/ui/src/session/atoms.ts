@@ -21,8 +21,13 @@ export const clipAtom = KladdClient.runtime.atom(
   Stream.unwrap(KladdClient.use((client) => Effect.succeed(client("WatchClip", undefined)))),
 );
 
+/** Whether the pill's Annotate is on, updated live: it turns off in main when the clip stops. */
+export const annotateAtom = KladdClient.runtime.atom(
+  Stream.unwrap(KladdClient.use((client) => Effect.succeed(client("WatchAnnotate", undefined)))),
+);
+/** Use with `{ payload: { on } }`. */
+export const setAnnotateAtom = KladdClient.mutation("SetAnnotate");
+
 /** Main shows any error of these itself. Use each with `{ payload: undefined }`. */
-export const endSessionAtom = KladdClient.mutation("EndSession");
 export const finishLoggingAtom = KladdClient.mutation("FinishLogging");
-export const takeScreenshotAtom = KladdClient.mutation("TakeScreenshot");
 export const toggleClipAtom = KladdClient.mutation("ToggleClip");

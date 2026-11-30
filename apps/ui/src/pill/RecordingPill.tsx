@@ -1,5 +1,4 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { Button } from "@ui-sdk/react/button";
 import { screenshotUrl } from "@kladd/contract";
 import {
   clock,
@@ -9,34 +8,33 @@ import {
   type ScreenshotFlight,
   type Session,
 } from "@kladd/domain";
-import { DateTime, Duration } from "effect";
+import { DateTime } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { cn } from "../lib/cn";
-import { liquidColor } from "../lib/liquid";
 import {
-  loggingOverlayAtom,
-  toggleLoggingOverlayAtom,
-  toggleLogSettingsAtom,
-} from "../logging/atoms";
-import { SparklesIcon } from "../logging/icons";
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Button } from "../components/keyframery/button";
+import { Kbd } from "../components/keyframery/kbd";
+import { Toggle } from "../components/keyframery/toggle";
+import { cn } from "../lib/cn";
 import { screenshotTrayAtom } from "../screenshot/atoms";
 import {
+  annotateAtom,
   clipAtom,
-  endSessionAtom,
-  finishLoggingAtom,
   sessionAtom,
-  takeScreenshotAtom,
+  setAnnotateAtom,
   toggleClipAtom,
 } from "../session/atoms";
 import { useClickThrough } from "../windows/useClickThrough";
 import { openMenuAtom, setPillSizeAtom, setScreenshotSlotAtom } from "./atoms";
 import { capsule, capsuleSlot, pillSize } from "./capsule";
 
-/** How long the controls show after a session starts, so the student sees what they can do. */
-const reveal = Duration.seconds(3.5);
-/** How long the controls stay after the pointer leaves, so passing over the edge doesn't flicker. */
-const LINGER = 400;
 /** A beat with a landed screenshot under the capsule before it drops in. */
 const HOLD = 500;
 const DROP = 360;
@@ -65,102 +63,33 @@ const windowRect = (): Rect => ({
   height: window.innerHeight,
 });
 
-const Chip = ({
-  label,
-  title,
-  onClick,
-  tone = "plain",
-  children,
-}: {
-  readonly label: string;
-  readonly title?: string;
-  readonly onClick: () => void;
-  readonly tone?: "plain" | "primary" | "on";
-  readonly children: ReactNode;
-}) => (
-  <Button
-    aria-label={label}
-    title={title ?? label}
-    onClick={onClick}
-    className={cn(
-      "flex h-7 shrink-0 items-center gap-1.5 rounded-full border-0 px-3 text-[12.5px] font-medium whitespace-nowrap",
-      "transition-[background-color,color,scale] duration-150 ease-out active:scale-95",
-      "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/40",
-      tone === "primary"
-        ? "bg-blue-500 text-white hover:bg-blue-400"
-        : tone === "on"
-          ? "bg-white/15 text-white hover:bg-white/20"
-          : "bg-transparent text-zinc-300 hover:bg-white/10 hover:text-white",
-    )}
-  >
-    {children}
-  </Button>
-);
-
-const Divider = () => <span className="mx-1 h-4 w-px shrink-0 bg-white/15" aria-hidden />;
-
-/** The red dot and running time that lead the capsule while a session records. */
+/** A neutral record icon and a time: a ring with a dot that pulses while a clip records. */
 const Lead = ({ time, live }: { readonly time: string; readonly live: boolean }) => (
-  <span className="flex h-7 shrink-0 items-center gap-2 pr-2 pl-2.5 text-[12.5px] font-semibold text-zinc-100 tabular-nums">
-    <span
-      className={cn(
-        "size-2 rounded-full bg-red-500",
-        live && "animate-pulse shadow-[0_0_8px_2px_rgb(239_68_68/0.7)]",
-      )}
-      aria-hidden
-    />
+  <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-[13px] font-medium text-foreground tabular-nums">
+    <svg viewBox="0 0 16 16" className="size-3.5 text-foreground/85" aria-hidden>
+      <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.25" />
+      <circle
+        cx="8"
+        cy="8"
+        r="2.75"
+        fill="currentColor"
+        className={cn(live && "motion-safe:animate-pulse")}
+      />
+    </svg>
     {time}
   </span>
 );
 
-const icon = {
-  width: 14,
-  height: 14,
-  viewBox: "0 0 16 16",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 1.5,
-  strokeLinecap: "round",
-  strokeLinejoin: "round",
-  "aria-hidden": true,
-} as const;
-
-/** A pen: hold ⇧ to draw during a clip. */
-const PenIcon = () => (
-  <svg {...icon}>
-    <path d="M10.5 3.5l2 2L6 12l-2.75.75L4 10z" />
-  </svg>
-);
-
-/** A cog: the log's settings. */
-const GearIcon = () => (
-  <svg {...icon}>
-    <circle cx="8" cy="8" r="2" />
-    <path d="M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.4 3.6l-1.06 1.06M4.66 11.34 3.6 12.4M12.4 12.4l-1.06-1.06M4.66 4.66 3.6 3.6" />
-  </svg>
-);
-
 /**
- * What the capsule shows, from the session and its clip. A session can run for hours, and the menu
- * bar item shows it records, so the capsule stays off screen while it does: it shows only while a
- * clip records, for a moment after the session starts (its controls, kept while the pointer is on
- * them), while a screenshot drops in, and in logging mode.
+ * What the capsule shows, from the session and its clip. Kladd is menu bar first: the menu bar
+ * item shows a session records, so the capsule shows only while a clip records and while a
+ * screenshot drops in. Logging mode's controls are on the logging overlay.
  */
-type View = "hidden" | "compact" | "controls" | "clip" | "logging";
+export type View = "hidden" | "compact" | "clip";
 
-const viewOf = (
-  session: Session | null,
-  clipping: boolean,
-  now: DateTime.Utc,
-  pointed: boolean,
-  landing: boolean,
-): View => {
-  const state = session === null ? null : sessionState(session);
-  if (session === null || state === "logged") return "hidden";
-  if (state === "ended") return "logging";
+const viewOf = (session: Session | null, clipping: boolean, landing: boolean): View => {
+  if (session === null || sessionState(session) !== "active") return "hidden";
   if (clipping) return "clip";
-  const fresh = Duration.isLessThan(DateTime.distance(session.startedAt, now), reveal);
-  if (pointed || fresh) return "controls";
   return landing ? "compact" : "hidden";
 };
 
@@ -222,46 +151,127 @@ const useLanding = () => {
 };
 
 /**
- * RecordingPill (GLOSSARY: "pille"): a capsule under the menu bar, top centre, in the spirit of
- * Scrawl's. It shows only when it has something to say (viewOf): the menu bar item is what shows a
- * session records. A clip shows its own time, the ⇧ ink hint and Finish. Ended, it holds the log's
- * buttons, and the logging overlay opens beside the app the student writes in. The window lets clicks through everywhere but the capsule; right-click opens the menu, the
- * same as the menu bar item's.
+ * The capsule as it looks: nothing, the time while a screenshot lands, or a clip with its time,
+ * Annotate (pressed while the pointer draws without ⇧) and Finish. It springs to the width of what it holds and reports it (`onWidth`).
+ */
+export const PillView = ({
+  ref,
+  view,
+  time,
+  clipTime,
+  annotate,
+  onAnnotate,
+  onFinish,
+  onWidth,
+  className,
+  style,
+}: {
+  readonly ref?: Ref<HTMLDivElement>;
+  readonly view: View;
+  readonly time: string;
+  readonly clipTime: string;
+  readonly annotate: boolean;
+  readonly onAnnotate: (on: boolean) => void;
+  readonly onFinish: () => void;
+  readonly onWidth?: (width: number) => void;
+  readonly className?: string;
+  readonly style?: CSSProperties;
+}) => {
+  const content = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>(capsule.height);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (element === null) return;
+    const measure = () => {
+      const next = Math.max(capsule.height - 2, element.offsetWidth + 2 * inset + 2);
+      setWidth(next);
+      onWidth?.(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [view, onWidth]);
+
+  const body: Record<View, ReactNode> = {
+    hidden: null,
+    compact: <Lead time={time} live={false} />,
+    clip: (
+      <>
+        <Lead time={clipTime} live />
+        <Toggle
+          size="sm"
+          pressed={annotate}
+          onPressedChange={onAnnotate}
+          title="Draw on the clip with the pointer, or hold ⇧"
+          className="h-7 text-[13px]"
+        >
+          Annotate
+          <Kbd className="h-5 min-w-5 text-[11px]">⇧</Kbd>
+        </Toggle>
+        <Button variant="primary" size="sm" title="Finish the clip (⌥⇧C)" onClick={onFinish}>
+          Finish
+        </Button>
+      </>
+    ),
+  };
+  const hidden = view === "hidden";
+  return (
+    <div
+      ref={ref}
+      data-hit={hidden ? undefined : true}
+      aria-hidden={hidden}
+      className={cn(
+        "flex items-center overflow-hidden border border-border bg-card [--button-radius:14px]",
+        "transition-[width,opacity,scale,filter] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)]",
+        "shadow-[0_6px_18px_rgb(0_0_0/0.35)]",
+        hidden ? "pointer-events-none scale-[0.94] opacity-0 blur-[4px]" : "pointer-events-auto",
+        className,
+      )}
+      style={{
+        ...style,
+        height: capsule.height,
+        width,
+        borderRadius: capsule.radius,
+        padding: inset,
+      }}
+    >
+      <div
+        ref={content}
+        key={view}
+        className="flex h-full w-max shrink-0 items-center gap-1 transition-opacity duration-200 starting:opacity-0"
+      >
+        {body[view]}
+      </div>
+    </div>
+  );
+};
+
+/**
+ * RecordingPill (GLOSSARY: "pille"): a capsule under the menu bar, top centre. It shows only when
+ * it has something to say (viewOf). A clip shows its own time, Annotate and Finish. The
+ * window lets clicks through everywhere but the capsule; right-click opens the menu, the same as
+ * the menu bar item's.
  */
 export const RecordingPill = () => {
   const opened = useAtomValue(sessionAtom);
   const clipNow = useAtomValue(clipAtom);
-  const overlayNow = useAtomValue(loggingOverlayAtom);
+  const annotating = useAtomValue(annotateAtom);
   const session = AsyncResult.isSuccess(opened) ? opened.value : null;
   const clipStart = AsyncResult.isSuccess(clipNow) ? clipNow.value : null;
-  const overlay = AsyncResult.isSuccess(overlayNow) ? overlayNow.value : null;
   const active = session !== null && sessionState(session) === "active";
   const now = useNow(active);
 
   const openMenu = useAtomSet(openMenuAtom);
   const setSlot = useAtomSet(setScreenshotSlotAtom);
   const setSize = useAtomSet(setPillSizeAtom);
-  const end = useAtomSet(endSessionAtom);
-  const finishLogging = useAtomSet(finishLoggingAtom);
-  const screenshot = useAtomSet(takeScreenshotAtom);
   const toggleClip = useAtomSet(toggleClipAtom);
-  const toggleOverlay = useAtomSet(toggleLoggingOverlayAtom);
-  const toggleSettings = useAtomSet(toggleLogSettingsAtom);
-  const run = (action: (options: { payload: undefined }) => void) => () =>
-    action({ payload: undefined });
+  const setAnnotate = useAtomSet(setAnnotateAtom);
 
   useClickThrough("pill");
   useEffect(() => {
     setSlot({ payload: { slot: capsuleSlot(windowRect()) } });
   }, [setSlot]);
-
-  const [hovered, setHovered] = useState(false);
-  const linger = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const hover = (on: boolean) => {
-    clearTimeout(linger.current);
-    if (on) setHovered(true);
-    else linger.current = setTimeout(() => setHovered(false), LINGER);
-  };
 
   const shell = useRef<HTMLDivElement>(null);
   const landing = useLanding();
@@ -278,91 +288,10 @@ export const RecordingPill = () => {
     );
   }, [landing.landed]);
 
-  const view = viewOf(session, clipStart !== null, now, hovered, landing.busy);
+  const view = viewOf(session, clipStart !== null, landing.busy);
   const time = session === null ? "" : clock(elapsed(session, now));
-
-  // The capsule springs to the width of what it holds.
-  const content = useRef<HTMLDivElement>(null);
+  const clipTime = clipStart === null ? "0:00" : clock(DateTime.distance(clipStart, now));
   const [width, setWidth] = useState<number>(capsule.height);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (element === null) return;
-    const measure = () =>
-      setWidth(Math.max(capsule.height - 2, element.offsetWidth + 2 * inset + 2));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [view]);
-
-  const showing = (panel: "summary" | "settings") =>
-    overlay?.open === true && overlay.panel === panel;
-  const body: Record<View, ReactNode> = {
-    hidden: null,
-    compact: <Lead time={time} live={false} />,
-    controls: (
-      <>
-        <Lead time={time} live={false} />
-        <Divider />
-        <Chip label="Screenshot" title="Take screenshot (⌃⇧C)" onClick={run(screenshot)}>
-          Screenshot
-        </Chip>
-        <Chip label="Clip" title="Record a clip with your voice (⌥⇧C)" onClick={run(toggleClip)}>
-          Clip
-        </Chip>
-        <Chip label="End session" onClick={run(end)}>
-          End
-        </Chip>
-      </>
-    ),
-    clip: (
-      <>
-        <Lead time={clipStart === null ? "0:00" : clock(DateTime.distance(clipStart, now))} live />
-        <Divider />
-        <span className="flex h-7 shrink-0 items-center gap-1.5 px-2 text-[12.5px] text-zinc-400">
-          <PenIcon />
-          Hold ⇧ to draw
-        </span>
-        <Chip
-          label="Finish clip"
-          title="Finish the clip (⌥⇧C)"
-          tone="primary"
-          onClick={run(toggleClip)}
-        >
-          Finish
-        </Chip>
-      </>
-    ),
-    logging: (
-      <>
-        <span className="flex h-7 shrink-0 items-center gap-2 pr-1 pl-2.5 text-[12.5px] font-semibold text-zinc-100 tabular-nums">
-          <span className="size-2 rounded-full bg-zinc-500" aria-hidden />
-          {time}
-        </span>
-        <Divider />
-        <Chip
-          label={showing("summary") ? "Hide summary" : "Show summary"}
-          tone={showing("summary") ? "on" : "plain"}
-          onClick={run(toggleOverlay)}
-        >
-          <SparklesIcon size={14} />
-          {/* In an element: ui-sdk sizes a button whose only element is an svg as icon-only. */}
-          <span>Summary</span>
-        </Chip>
-        <Chip
-          label="Log settings"
-          tone={showing("settings") ? "on" : "plain"}
-          onClick={run(toggleSettings)}
-        >
-          <GearIcon />
-        </Chip>
-        <Divider />
-        <Chip label="Done logging" tone="primary" onClick={run(finishLogging)}>
-          Done
-        </Chip>
-      </>
-    ),
-  };
 
   const hidden = view === "hidden";
   const size = pillSize(hidden ? null : width, landing.busy);
@@ -410,37 +339,18 @@ export const RecordingPill = () => {
           }}
         />
       )}
-      <div
+      <PillView
         ref={shell}
-        data-hit={hidden ? undefined : true}
-        aria-hidden={hidden}
-        onPointerEnter={() => hover(true)}
-        onPointerLeave={() => hover(false)}
-        className={cn(
-          "absolute left-1/2 flex -translate-x-1/2 items-center overflow-hidden border border-white/10",
-          "transition-[width,opacity,scale,filter] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)]",
-          "shadow-[0_6px_18px_rgb(0_0_0/0.35)]",
-          hidden ? "pointer-events-none scale-[0.94] opacity-0 blur-[4px]" : "pointer-events-auto",
-        )}
-        style={{
-          top: capsule.top,
-          height: capsule.height,
-          width,
-          borderRadius: capsule.radius,
-          background: liquidColor,
-          padding: inset,
-        }}
-      >
-        <div
-          ref={content}
-          key={view}
-          className={cn(
-            "flex h-full w-max shrink-0 items-center gap-0.5 transition-opacity duration-200 starting:opacity-0",
-          )}
-        >
-          {body[view]}
-        </div>
-      </div>
+        view={view}
+        time={time}
+        clipTime={clipTime}
+        annotate={AsyncResult.isSuccess(annotating) && annotating.value}
+        onAnnotate={(on) => setAnnotate({ payload: { on } })}
+        onFinish={() => toggleClip({ payload: undefined })}
+        onWidth={setWidth}
+        className="absolute left-1/2 -translate-x-1/2"
+        style={{ top: capsule.top }}
+      />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { Clips } from "@kladd/core";
 import { Effect, Layer } from "effect";
-import { captureErrorMessage, registerShortcut } from "./globalShortcut";
+import { captureErrorMessage } from "@kladd/domain";
+import { registerShortcut } from "./globalShortcut";
 
 /** ⌥⇧C anywhere during a work session: start a clip, or stop the one recording. */
 export const ClipShortcutLive = Layer.effectDiscard(

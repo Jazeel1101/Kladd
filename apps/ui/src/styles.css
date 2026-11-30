@@ -1,9 +1,83 @@
-@layer ui-sdk;
 @import "tailwindcss";
-@import "@ui-sdk/core/web.css" layer(components);
+@import "@fontsource-variable/geist/wght.css";
+/* Keyframery's variants and utilities (shadcn's tailwind.css, as its registry expects). */
+@import "./components/keyframery/tailwind.css";
+
+/* Keyframery's components draw their dark look under .dark: index.html sets it on <html>. */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Kladd's colours on the tokens Keyframery's components draw in (src/components/keyframery, copied
+ * from its registry). Every window is a dark overlay, so there is one theme.
+ */
+@theme inline {
+  --font-sans: "Geist Variable", -apple-system, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+:root {
+  color-scheme: dark;
+  --background: #18181b;
+  --foreground: #f4f4f5;
+  --card: #18181b;
+  --card-foreground: #f4f4f5;
+  --popover: #18181b;
+  --popover-foreground: #f4f4f5;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: rgb(255 255 255 / 0.1);
+  --secondary-foreground: #a1a1aa;
+  --muted: rgb(255 255 255 / 0.06);
+  --muted-foreground: #a1a1aa;
+  --accent: rgb(255 255 255 / 0.12);
+  --accent-foreground: #ffffff;
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.12);
+  --ring: oklch(0.556 0 0);
+  --radius: 0.625rem;
+  /* Keyframery's motion: its "subtle" style. */
+  --kf-speed: 0.7;
+  --kf-flourish: 0;
+  --ease-house: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-pop: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@utility ease-house {
+  transition-timing-function: var(--ease-house);
+}
+@utility ease-spring {
+  transition-timing-function: var(--ease-spring);
+}
+@utility ease-pop {
+  transition-timing-function: var(--ease-pop);
+}
 
 /* Overlay windows are transparent; each surface draws its own background. */
 html,
 body {
   background: transparent;
+  color: var(--foreground);
 }

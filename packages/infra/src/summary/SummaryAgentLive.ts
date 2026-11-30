@@ -1,5 +1,6 @@
 import { CodingAgents, SummaryAgent, VideoFrames, agentTool } from "@kladd/core";
 import {
+  type AgentActivity,
   SummaryFailed,
   clipFiles,
   clipFrameName,
@@ -55,32 +56,44 @@ export const SummaryAgentLive = Layer.effect(
         },
       });
 
-    const summarize = Effect.fn("SummaryAgent.summarize")(function* (folder: string) {
+    const summarize = Effect.fn("SummaryAgent.summarize")(function* (
+      folder: string,
+      onActivity: (activity: AgentActivity) => Effect.Effect<void>,
+    ) {
       const summary = path.join(folder, sessionFiles.summary);
       yield* agents
         .run({
           ...summaryAgent,
           cwd: folder,
           tools: [frameAt(folder)],
+          onActivity,
           prompt: (tools) =>
             `${summaryInstructions(tools.includes("frame_at"))}\n\nSummarize this session.`,
         })
         .pipe(
-          Effect.mapError(({ reason }) => new SummaryFailed({ reason })),
+          Effect.mapError(({ failure, reason }) => new SummaryFailed({ failure, reason })),
           Effect.timeoutOrElse({
             duration: summaryTimeout,
             orElse: () =>
-              Effect.fail(new SummaryFailed({ reason: `no summary after ${summaryTimeout}` })),
+              Effect.fail(
+                new SummaryFailed({
+                  failure: "other",
+                  reason: `no summary after ${summaryTimeout}`,
+                }),
+              ),
           }),
         );
       if (!(yield* fs.exists(summary).pipe(Effect.orElseSucceed(() => false)))) {
-        return yield* new SummaryFailed({ reason: `no ${sessionFiles.summary} was written` });
+        return yield* new SummaryFailed({
+          failure: "other",
+          reason: `no ${sessionFiles.summary} was written`,
+        });
       }
     });
 
     return SummaryAgent.of({
-      summarize: (folder) =>
-        summarize(folder).pipe(
+      summarize: (folder, onActivity) =>
+        summarize(folder, onActivity).pipe(
           // On interruption too, such as Kladd quitting: a partial file would mark the folder finished.
           Effect.onError(() =>
             fs.remove(path.join(folder, sessionFiles.summary), { force: true }).pipe(Effect.ignore),

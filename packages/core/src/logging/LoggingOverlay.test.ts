@@ -59,7 +59,6 @@ describe("LoggingOverlay.open", () => {
       ]);
       assert.deepStrictEqual(yield* now, {
         open: true,
-        panel: "summary",
         target: { app: "Notes", document: "Uke 1" },
       });
     }).pipe(provide(inWindow("Uke 1 – Notes"))),
@@ -133,43 +132,18 @@ describe("LoggingOverlay.open", () => {
   );
 });
 
-describe("the pill's buttons", () => {
-  it.effect("the star opens the overlay on its summary, and closes it", () =>
+describe("toggle", () => {
+  it.effect("opens the overlay, and closes it", () =>
     Effect.gen(function* () {
       const overlay = yield* LoggingOverlay;
       yield* overlay.toggle;
-      assert.deepStrictEqual([(yield* now)?.open, (yield* now)?.panel], [true, "summary"]);
+      assert.isTrue((yield* now)?.open);
       yield* overlay.toggle;
       assert.isFalse((yield* now)?.open);
       assert.deepStrictEqual(
         (yield* shown).map((s) => (s.hidden ? `-${s.kind}` : s.kind)),
         ["logging", "-logging"],
       );
-    }).pipe(provide()),
-  );
-
-  it.effect(
-    "the star switches the overlay back to its summary from the settings, without closing",
-    () =>
-      Effect.gen(function* () {
-        const overlay = yield* LoggingOverlay;
-        yield* overlay.toggleSettings;
-        yield* overlay.toggle;
-        assert.deepStrictEqual([(yield* now)?.open, (yield* now)?.panel], [true, "summary"]);
-        assert.isTrue((yield* shown).every((s) => s.hidden !== true));
-      }).pipe(provide()),
-  );
-
-  it.effect("the gear opens the overlay on settings, then swaps settings and summary", () =>
-    Effect.gen(function* () {
-      const overlay = yield* LoggingOverlay;
-      const panels: Array<string | undefined> = [];
-      for (let i = 0; i < 3; i++) {
-        yield* overlay.toggleSettings;
-        panels.push((yield* now)?.panel);
-      }
-      assert.deepStrictEqual(panels, ["settings", "summary", "settings"]);
-      assert.strictEqual((yield* shown).length, 1, "swapping panels doesn't show it again");
     }).pipe(provide()),
   );
 });

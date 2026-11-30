@@ -1,7 +1,12 @@
 import { fromMcpServer } from "@agentclientprotocol/sdk/experimental/mcp-server";
 import * as acp from "@agentclientprotocol/sdk/unstable";
 import { type AgentPrompt, type AgentTool, CodingAgents } from "@kladd/core";
-import { CodingAgentFailed, type CodingAgentId } from "@kladd/domain";
+import {
+  type AgentActivity,
+  type AgentFailure,
+  CodingAgentFailed,
+  type CodingAgentId,
+} from "@kladd/domain";
 import { McpServer } from "@modelcontextprotocol/server";
 import {
   type Cause,
@@ -11,8 +16,10 @@ import {
   FiberSet,
   FileSystem,
   Layer,
+  Option,
   Path,
   Queue,
+  Schema,
   Stream,
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -104,8 +111,59 @@ export const allowOption = (options: ReadonlyArray<acp.PermissionOption>) =>
   options.find((option) => option.kind === "allow_once") ??
   options.find((option) => option.kind === "allow_always");
 
-const failed = (reason: string) => new CodingAgentFailed({ reason });
+/** A file tool's raw input, as Claude Code (`file_path`) and others (`path`) send it. */
+const decodeFileInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    file_path: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
+  }),
+);
+
+/**
+ * Follows one ACP session's tool calls, and returns the files of each `session/update` that it
+ * hasn't yet: what a read or edit tool call names, in its `locations` or else its `rawInput`'s
+ * `file_path` or `path`, once per tool call. An update can come before its kind; its files then
+ * wait for it. Paths are as the agent sent them.
+ */
+export const toolActivity = () => {
+  const calls = new Map<string, { kind?: acp.ToolKind; paths: ReadonlyArray<string> }>();
+  const told = new Set<string>();
+  return (update: acp.SessionUpdate): ReadonlyArray<AgentActivity> => {
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return [];
+    }
+    const id = update.toolCallId;
+    const call = calls.get(id) ?? { paths: [] };
+    const input = Option.getOrUndefined(decodeFileInput(update.rawInput));
+    const fromInput = input?.file_path ?? input?.path;
+    const kind = update.kind ?? call.kind;
+    const paths =
+      update.locations !== undefined && update.locations !== null && update.locations.length > 0
+        ? update.locations.map((location) => location.path)
+        : typeof fromInput === "string"
+          ? [fromInput]
+          : call.paths;
+    calls.set(id, { ...(kind === undefined ? {} : { kind }), paths });
+    if (kind !== "read" && kind !== "edit") return [];
+    return paths.flatMap((path) => {
+      const key = `${id}\0${path}`;
+      if (told.has(key)) return [];
+      told.add(key);
+      return [{ kind, path }];
+    });
+  };
+};
+
+const failed = (reason: string, failure: AgentFailure = "other") =>
+  new CodingAgentFailed({ failure, reason });
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** ACP's `auth_required` error code: the agent wants the student to log in first. */
+const authRequired = -32000;
+
+/** Why an ACP request failed: a login the agent asked for, or anything else. */
+const acpFailure = (cause: unknown): AgentFailure =>
+  cause instanceof acp.RequestError && cause.code === authRequired ? "not-logged-in" : "other";
 
 /**
  * CodingAgents over ACP (`@agentclientprotocol/sdk`). The model is set with the agent's ACP
@@ -134,7 +192,7 @@ export const CodingAgentsAcp = (
         for (const cli of agent.locations(home)) {
           if (yield* fs.exists(cli).pipe(Effect.orElseSucceed(() => false))) return cli;
         }
-        return yield* failed(`${agent.name} is not installed`);
+        return yield* failed(`${agent.name} is not installed`, "not-installed");
       });
 
       const mcpServer = (tools: ReadonlyArray<AgentTool>) =>
@@ -190,7 +248,13 @@ export const CodingAgentsAcp = (
             }),
           )
           .pipe(
-            Effect.mapError((error) => failed(`${agent.name} did not start: ${error.message}`)),
+            Effect.mapError((error) =>
+              failed(
+                `${agent.name} did not start: ${error.message}`,
+                // The CLI went between find and spawn, or OpenCode's is a broken link.
+                error.reason._tag === "NotFound" ? "not-installed" : "other",
+              ),
+            ),
           );
         const stderr = yield* handle.stderr.pipe(
           Stream.decodeText(),
@@ -210,6 +274,8 @@ export const CodingAgentsAcp = (
           Stream.toReadableStream(handle.stdout.pipe(Stream.orDie)),
         );
         const provider = new acp.McpOverAcpProvider();
+        const activity = toolActivity();
+        const onActivity = prompt.onActivity;
         const server = mcpServer(prompt.tools);
         const client = acp
           .client({ name: "Kladd" })
@@ -223,7 +289,16 @@ export const CodingAgentsAcp = (
                   : { outcome: "selected", optionId: allow.optionId },
             };
           })
-          .onRequest(acp.methods.client.mcp.message, provider.handleRequest);
+          .onRequest(acp.methods.client.mcp.message, provider.handleRequest)
+          .onNotification(acp.methods.client.session.update, ({ params }) =>
+            onActivity === undefined
+              ? undefined
+              : run(
+                  Effect.forEach(activity(params.update), ({ kind, path: file }) =>
+                    onActivity({ kind, path: path.resolve(prompt.cwd, file) }),
+                  ),
+                ).then(() => undefined),
+          );
 
         const end = yield* Effect.tryPromise({
           try: () =>
@@ -260,15 +335,18 @@ export const CodingAgentsAcp = (
                     );
                 }),
             ),
-          catch: (cause) => failed(message(cause)),
+          catch: (cause) => failed(message(cause), acpFailure(cause)),
         }).pipe(
           Effect.ensuring(Effect.promise(() => server.close())),
           // What the agent printed says why it failed, such as a missing login.
-          Effect.catch(({ reason }) =>
+          Effect.catch(({ failure, reason }) =>
             Effect.gen(function* () {
               yield* handle.kill().pipe(Effect.ignore);
               const tail = (yield* Fiber.join(stderr)).trim();
-              return yield* failed(`${agent.name}: ${reason}${tail === "" ? "" : `\n${tail}`}`);
+              return yield* failed(
+                `${agent.name}: ${reason}${tail === "" ? "" : `\n${tail}`}`,
+                failure,
+              );
             }),
           ),
         );

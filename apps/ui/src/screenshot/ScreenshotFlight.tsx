@@ -2,7 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { screenshotUrl } from "@kladd/contract";
 import type { ScreenshotFlight as Flight } from "@kladd/domain";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { landScreenshotAtom, screenshotTrayAtom } from "./atoms";
 import { type Spring, springTiming } from "./spring";
 
@@ -93,19 +93,18 @@ const afterNextPaint = (f: () => void) => {
 };
 
 /**
- * ScreenshotFlight: a click-through window over the whole display. A new screenshot starts covering
- * the screen exactly, so the screen seems to freeze, then flashes, lifts and springs to its slot
- * under the pill's capsule (a shared element transition), where the pill takes over and drops it in. How it fits
- * together: docs/internals/screenshot-flight.md.
+ * One flight as it plays: the screenshot covers the screen at `flight.from`, flashes, lifts and
+ * springs to `flight.to`; then `onLand`. A new `flight` plays again.
  */
-export const ScreenshotFlight = () => {
-  const tray = useAtomValue(screenshotTrayAtom);
-  const land = useAtomSet(landScreenshotAtom);
-  const flying = AsyncResult.isSuccess(tray) ? tray.value.flying : null;
-  // The flight being played. Main clears `flying` once it lands, so only a new flight replaces it.
-  const [flight, setFlight] = useState<Flight | null>(null);
-  if (flying !== null && flying.screenshot.id !== flight?.screenshot.id) setFlight(flying);
-
+export const FlightView = ({
+  flight,
+  src,
+  onLand,
+}: {
+  readonly flight: Flight | null;
+  readonly src: (flight: Flight) => string;
+  readonly onLand: (flight: Flight) => void;
+}) => {
   const flash = useRef<HTMLDivElement>(null);
   const dim = useRef<HTMLDivElement>(null);
   const x = useRef<HTMLDivElement>(null);
@@ -117,23 +116,22 @@ export const ScreenshotFlight = () => {
     if (flight === null || f === null || d === null || xe === null || c === null) return;
     if (img === null) return;
 
-    const { id } = flight.screenshot;
     let clear: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       // Main attaches it and hides this window, unless a newer screenshot is already flying.
-      land({ payload: { id } });
+      onLand(flight);
       clear = setTimeout(() => (c.style.visibility = "hidden"), CLEAR);
     };
     if (reducedMotion()) {
       c.style.visibility = "hidden";
-      land({ payload: { id } });
+      onLand(flight);
       return;
     }
 
     let stop = () => {};
     let cancelled = false;
     c.style.visibility = "hidden";
-    img.src = screenshotUrl(flight.screenshot);
+    img.src = src(flight);
     // Decoded, then painted once before the clock starts: the GPU upload of the full-resolution
     // image happens in that first frame instead of eating the start of the animation.
     img.decode().then(
@@ -147,7 +145,7 @@ export const ScreenshotFlight = () => {
       () => {
         if (cancelled) return;
         c.style.visibility = "hidden";
-        land({ payload: { id } });
+        onLand(flight);
       },
     );
     return () => {
@@ -155,11 +153,11 @@ export const ScreenshotFlight = () => {
       clearTimeout(clear);
       stop();
     };
-  }, [flight, land]);
+  }, [flight, src, onLand]);
 
   const from = flight?.from;
   return (
-    <div className="pointer-events-none fixed inset-0 overflow-hidden">
+    <div className="pointer-events-none absolute inset-0 overflow-hidden">
       <div ref={dim} className="absolute inset-0 bg-black opacity-0" />
       <div ref={x} className="absolute top-0 left-0">
         <div
@@ -177,6 +175,32 @@ export const ScreenshotFlight = () => {
         </div>
       </div>
       <div ref={flash} className="absolute inset-0 bg-white opacity-0" />
+    </div>
+  );
+};
+
+const flightSrc = (flight: Flight) => screenshotUrl(flight.screenshot);
+
+/**
+ * ScreenshotFlight: a click-through window over the whole display. A new screenshot starts covering
+ * the screen exactly, so the screen seems to freeze, then flashes, lifts and springs to its slot
+ * under the pill's capsule (a shared element transition), where the pill takes over and drops it in. How it fits
+ * together: docs/internals/screenshot-flight.md.
+ */
+export const ScreenshotFlight = () => {
+  const tray = useAtomValue(screenshotTrayAtom);
+  const land = useAtomSet(landScreenshotAtom);
+  const flying = AsyncResult.isSuccess(tray) ? tray.value.flying : null;
+  // The flight being played. Main clears `flying` once it lands, so only a new flight replaces it.
+  const [flight, setFlight] = useState<Flight | null>(null);
+  if (flying !== null && flying.screenshot.id !== flight?.screenshot.id) setFlight(flying);
+  const onLand = useCallback(
+    (landed: Flight) => land({ payload: { id: landed.screenshot.id } }),
+    [land],
+  );
+  return (
+    <div className="fixed inset-0">
+      <FlightView flight={flight} src={flightSrc} onLand={onLand} />
     </div>
   );
 };

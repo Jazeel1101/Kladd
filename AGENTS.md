@@ -27,13 +27,13 @@ We can't compromise on these.
 
 The Electron main process is the backend; every window is a thin view over it, picked by URL hash (`#pill`) from one window table in `apps/desktop/src/main/windows.ts`:
 
-| Window             | Where                                                                   | Shows                                                                                                                                                                               |
-| ------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RecordingPill`    | A capsule under the menu bar, top centre                                | A clip: its time, the ⇧ ink hint, Finish. Briefly after a start (screenshot, clip, end) and as a screenshot lands. Logging mode: summary, log settings, done. Right-click: the menu |
-| `LoggingOverlay`   | Beside the writing app's window (`docs/internals/overlay-placement.md`) | When a session ends, and from the pill's Summary                                                                                                                                    |
-| `ExpandedView`     | Overlay                                                                 | Opened from the menu: past sessions                                                                                                                                                 |
-| `ScreenshotFlight` | Over the whole main display (`docs/internals/screenshot-flight.md`)     | While a ⌃⇧C screenshot flies into the pill                                                                                                                                          |
-| Settings           | The only normal window                                                  | Opened from the menu                                                                                                                                                                |
+| Window             | Where                                                                   | Shows                                                                                            |
+| ------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `RecordingPill`    | A capsule under the menu bar, top centre                                | A clip: its time, the ⇧ ink hint, Finish. As a screenshot lands: the time. Right-click: the menu |
+| `LoggingOverlay`   | Beside the writing app's window (`docs/internals/overlay-placement.md`) | When a session ends, and from the menu                                                           |
+| `ExpandedView`     | Overlay                                                                 | Shown and hidden from the menu: past sessions                                                    |
+| `ScreenshotFlight` | Over the whole main display (`docs/internals/screenshot-flight.md`)     | While a ⌃⇧C screenshot flies into the pill                                                       |
+| Settings           | The only normal window                                                  | Opened from the menu                                                                             |
 
 The UI reaches main only through `KladdRpcs` over MessagePorts (`docs/internals/rpc-over-messageports.md`); the native menu, from the menu bar item (`apps/desktop/src/main/menuBar.ts`) or a right-click on the pill, is the other entry point, and between sessions the only one. OS work runs in the Swift helper `kladd-capture`, one process per call, so macOS attributes its permissions to Kladd. Dependencies point inward, `apps → infra/platform → core → domain`, and each package's `AGENTS.md` says what belongs there and which file to copy:
 
@@ -75,6 +75,7 @@ Effect is v4 (`effect@4.1.5`), whose APIs differ from v3: read `node_modules/eff
 
 - `vp run check` is the definition of done. The pre-commit hook and the Claude Code Stop hook run it too; each error says how to fix it.
 - Test the real implementation instead of copying its logic into the test or mocking it.
+- The design canvas (Doop) is generated from the app's components: change a design in code, then push it (`docs/operations/design-canvas.md`).
 - The check can't click the native menu or see where the pill and overlays land. For those, run the app (`pnpm dev`) and show a screenshot; to see a real `FocusSnapshot`, follow step 3 of `docs/operations/adding-app-support.md`.
 - `pnpm dev` and `package` build the Swift helper, which needs Xcode and macOS 15.
 

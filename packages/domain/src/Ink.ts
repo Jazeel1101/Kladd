@@ -59,9 +59,11 @@ export interface InkInput {
   readonly live: InkStroke | null;
   /** ⇧ is held with ⌘, ⌃, ⌥ or ⊞ (⌥⇧C stops the clip): no ink until ⇧ is let go. */
   readonly chord: boolean;
+  /** The pill's Annotate is on: draws as if ⇧ were held. ⌘, ⌃, ⌥ or ⊞ still pause it while held. */
+  readonly annotating: boolean;
 }
 
-export const noInk: InkInput = { live: null, chord: false };
+export const noInk: InkInput = { live: null, chord: false, annotating: false };
 
 /**
  * One poll of ⇧ and the pointer; `point` is null off the main display. Returns the input after it
@@ -77,8 +79,12 @@ export const pollInk = (
     readonly at: number;
   },
 ): readonly [InkInput, InkStroke | null] => {
-  const chord = poll.shift && (input.chord || poll.otherModifiers);
-  if (!poll.shift || chord || poll.point === null) return [{ live: null, chord }, finishInk(input)];
+  const { annotating } = input;
+  const held = poll.shift || (annotating && poll.otherModifiers);
+  const chord = held && (input.chord || poll.otherModifiers);
+  if (!(poll.shift || annotating) || chord || poll.point === null) {
+    return [{ live: null, chord, annotating }, finishInk(input)];
+  }
   const [x, y] = poll.point;
   const live = input.live ?? { t: poll.at, end: poll.at, points: [] };
   const last = live.points.at(-1);
@@ -87,6 +93,7 @@ export const pollInk = (
     {
       live: kept ? { t: live.t, end: poll.at, points: [...live.points, poll.point] } : live,
       chord,
+      annotating,
     },
     null,
   ];

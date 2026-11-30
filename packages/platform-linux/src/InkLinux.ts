@@ -111,15 +111,23 @@ const shown = (inkHold + inkFade) * 1000;
 /**
  * Draws ink for one clip until the scope closes: `keys` says which modifiers are held, `pointer`
  * where the pointer is on the main display (null off it), and each finished stroke goes to
- * `write`, `t` counting from `startedAt` (epoch ms). Returns `stop`, which writes the stroke being drawn and clears the
- * canvas; closing the scope without it drops that stroke.
+ * `write`, `t` counting from `startedAt` (epoch ms). Returns `annotate`, which draws as if ⇧ were
+ * held while on, and `stop`, which writes the stroke being drawn and clears the canvas; closing the
+ * scope without it drops that stroke.
  */
 export const drawInk = Effect.fn("InkLinux.drawInk")(function* (
   keys: Stream.Stream<ModifierKey, string>,
   pointer: Effect.Effect<InkPoint | null>,
   write: (mark: Mark) => Effect.Effect<void>,
   startedAt: number,
-): Effect.fn.Return<{ readonly stop: Effect.Effect<void> }, never, InkCanvas | Scope.Scope> {
+): Effect.fn.Return<
+  {
+    readonly annotate: (on: boolean) => Effect.Effect<void>;
+    readonly stop: Effect.Effect<void>;
+  },
+  never,
+  InkCanvas | Scope.Scope
+> {
   const canvas = yield* InkCanvas;
   const held = new Set<Modifier>();
   let input = noInk;
@@ -160,9 +168,9 @@ export const drawInk = Effect.fn("InkLinux.drawInk")(function* (
   const tick = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const shift = held.has("Shift_L") || held.has("Shift_R");
-    if (!shift && input.live === null && fading.length === 0) return;
+    if (!shift && !input.annotating && input.live === null && fading.length === 0) return;
     const otherModifiers = [...held].some((key) => !key.startsWith("Shift"));
-    const point = shift && !otherModifiers ? yield* pointer : null;
+    const point = (shift || input.annotating) && !otherModifiers ? yield* pointer : null;
     const [next, stroke] = pollInk(input, {
       shift,
       otherModifiers,
@@ -187,7 +195,11 @@ export const drawInk = Effect.fn("InkLinux.drawInk")(function* (
     yield* show(emptyInk);
   });
   yield* Effect.addFinalizer(() => Effect.ignore(canvas.draw(emptyInk)));
-  return { stop };
+  const annotate = (on: boolean) =>
+    Effect.sync(() => {
+      input = { ...input, annotating: on };
+    });
+  return { annotate, stop };
 });
 
 /**

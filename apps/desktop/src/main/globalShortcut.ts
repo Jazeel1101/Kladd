@@ -1,20 +1,8 @@
 import { type Sessions, whileSessionActive } from "@kladd/core";
+import { appName } from "@kladd/domain";
 import { hyprlandShortcut, hyprlandUnbind, onHyprland } from "@kladd/platform-linux";
 import { dialog, globalShortcut } from "electron";
 import { Effect, type Scope, Stream } from "effect";
-
-/** The dialog for a failed shortcut action, by error tag. */
-export const captureErrorMessage = (
-  tag: "ScreenCapturePermissionDenied" | "ScreenCaptureFailed",
-  failed: string,
-): string => {
-  switch (tag) {
-    case "ScreenCapturePermissionDenied":
-      return "Kladd needs screen recording permission (System Settings → Privacy & Security).";
-    case "ScreenCaptureFailed":
-      return `Kladd could not ${failed}. Try again, or restart Kladd.`;
-  }
-};
 
 /**
  * Runs `action` whenever `accelerator` is pressed in any app while a session is active, and shows
@@ -34,7 +22,7 @@ export const registerShortcut = Effect.fn("registerShortcut")(function* <
   const scope = yield* Effect.scope;
   const run = action.pipe(
     Effect.asVoid,
-    Effect.catch((error) => Effect.sync(() => dialog.showErrorBox("Kladd", message(error)))),
+    Effect.catch((error) => Effect.sync(() => dialog.showErrorBox(appName, message(error)))),
     Effect.forkIn(scope),
   );
   // Electron's shortcuts are X11 grabs on Linux, which miss keys typed into Wayland apps.

@@ -24,13 +24,7 @@ export const WindowKind = Schema.Literals([
 export type WindowKind = typeof WindowKind.Type;
 
 /**
- * Windows the UI may close itself (contract HideWindow). Not `pill`: it always stays. Not `logging`:
- * core's LoggingOverlay closes it (contract ToggleLoggingOverlay), because it follows focus while open.
- */
-export const ClosableWindow = Schema.Literals(["expanded"]);
-
-/**
  * Windows larger than what they draw, which let clicks through their empty space (contract
  * SetClickThrough): the UI turns that off while the pointer is over what it draws.
  */
-export const ClickThroughWindow = Schema.Literals(["pill"]);
+export const ClickThroughWindow = Schema.Literals(["pill", "logging"]);

@@ -1,5 +1,5 @@
 import { Clips, LoggingOverlay, Sessions } from "@kladd/core";
-import { clock, elapsed, isPaused, sessionState, type Session } from "@kladd/domain";
+import { clock, elapsed, isPaused, sessionState, type Session, appName } from "@kladd/domain";
 import { Tray, app, nativeImage } from "electron";
 import { DateTime, Effect, Layer, Option, Schedule, Stream } from "effect";
 import { join } from "node:path";
@@ -9,29 +9,23 @@ const icon = (name: string) =>
   nativeImage.createFromPath(join(app.getAppPath(), "assets", `${name}.png`));
 
 /**
- * What the item shows: Kladd's symbol, or a red dot and the running time while a session records;
- * paused, the symbol again and the frozen time, marked paused.
+ * What the item shows: one glyph, recording while a session records (a clip too), idle between
+ * sessions, while paused and while logging. No title; the time is in the tooltip.
  */
-const look = (session: Option.Option<Session>, clip: Option.Option<DateTime.Utc>) => {
-  const now = DateTime.nowUnsafe();
+const look = (session: Option.Option<Session>) => {
   if (Option.isNone(session) || sessionState(session.value) !== "active") {
-    return { recording: false, title: "", tip: "Kladd" };
+    return { recording: false, tip: appName };
   }
-  const time = clock(elapsed(session.value, now));
-  if (isPaused(session.value)) {
-    return { recording: false, title: `❚❚ ${time}`, tip: `Kladd: paused at ${time}` };
-  }
-  const title = Option.match(clip, {
-    onNone: () => time,
-    onSome: (start) => `Clip ${clock(DateTime.distance(start, now))} · ${time}`,
-  });
-  return { recording: true, title, tip: `Kladd: recording, ${time}` };
+  const time = clock(elapsed(session.value, DateTime.nowUnsafe()));
+  return isPaused(session.value)
+    ? { recording: false, tip: `${appName}: paused at ${time}` }
+    : { recording: true, tip: `${appName}: recording, ${time}` };
 };
 
 /**
  * Kladd's menu bar item (the Windows tray, a Linux AppIndicator): its home between sessions, and
  * every action by click while one records (PillMenu). The menu is rebuilt whenever the session, its
- * clip or the logging overlay changes, and the running time ticks each second (shown on macOS).
+ * clip or the logging overlay changes; the tooltip's time is kept current each second.
  */
 export const MenuBarLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -40,23 +34,23 @@ export const MenuBarLive = Layer.effectDiscard(
     const logging = yield* LoggingOverlay;
     const menu = yield* PillMenu;
 
-    // macOS tints a black template image to the menu bar; other trays show the image as it is,
+    // macOS tints black template images to the menu bar; other trays show the images as they are,
     // most often on a dark bar.
-    const idle = icon(process.platform === "darwin" ? "trayTemplate" : "trayLight");
-    idle.setTemplateImage(process.platform === "darwin");
-    const recording = icon("trayRecording");
+    const darwin = process.platform === "darwin";
+    const idle = icon(darwin ? "trayTemplate" : "trayLight");
+    const recording = icon(darwin ? "trayRecordingTemplate" : "trayRecording");
+    idle.setTemplateImage(darwin);
+    recording.setTemplateImage(darwin);
     const tray = yield* Effect.acquireRelease(
       Effect.sync(() => new Tray(idle)),
       (made) => Effect.sync(() => made.destroy()),
     );
 
     let session = Option.none<Session>();
-    let clip = Option.none<DateTime.Utc>();
     let shown: ReturnType<typeof look> | null = null;
     const render = Effect.sync(() => {
-      const next = look(session, clip);
+      const next = look(session);
       if (shown?.recording !== next.recording) tray.setImage(next.recording ? recording : idle);
-      if (shown?.title !== next.title) tray.setTitle(next.title, { fontType: "monospacedDigit" });
       if (shown?.tip !== next.tip) tray.setToolTip(next.tip);
       shown = next;
     });
@@ -68,8 +62,9 @@ export const MenuBarLive = Layer.effectDiscard(
     yield* Stream.mergeAll(
       [
         Stream.map(sessions.changes, (now) => void (session = now)),
-        Stream.map(clips.changes, (now) => void (clip = now)),
+        Stream.map(clips.changes, () => undefined),
         Stream.map(logging.changes, () => undefined),
+        menu.changes,
       ],
       { concurrency: "unbounded" },
     ).pipe(

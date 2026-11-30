@@ -97,4 +97,15 @@ describe("drawInk", () => {
       assert.deepStrictEqual((yield* frames).at(-1), { live: null, fading: [] });
     }).pipe(Effect.scoped, Effect.provide(InkCanvasTest)),
   );
+
+  it.effect("draws without ⇧ while Annotate is on", () =>
+    Effect.gen(function* () {
+      const { ink, move, marks } = yield* clip;
+      yield* ink.annotate(true);
+      yield* move([10, 10], 0, 4, 5);
+      yield* ink.annotate(false);
+      yield* move([10, 30], 0, 4, 2);
+      assert.strictEqual((yield* marks).length, 1);
+    }).pipe(Effect.scoped, Effect.provide(InkCanvasTest)),
+  );
 });

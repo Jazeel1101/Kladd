@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScreenCaptureFailed } from "@kladd/domain";
-import { DateTime, Effect, Fiber, Layer, Option, Ref } from "effect";
+import { DateTime, Effect, Fiber, Layer, Option, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { LoggingOverlay } from "../logging/LoggingOverlay";
 import { SessionStore } from "../ports/SessionStore";
@@ -75,6 +75,32 @@ describe("Clips", () => {
         ["002", true],
       ]);
     }).pipe(Effect.provide(kladd)),
+  );
+
+  it.effect("annotate reaches the recording clip, and turns off when it stops", () =>
+    Effect.gen(function* () {
+      const switched = yield* Ref.make<ReadonlyArray<boolean>>([]);
+      yield* Effect.gen(function* () {
+        const clips = yield* Clips;
+        const annotating = Stream.runHead(clips.annotating).pipe(Effect.map(Option.getOrThrow));
+        yield* (yield* Sessions).start("manual");
+        // No clip records yet: nothing to annotate.
+        yield* clips.annotate(true);
+        assert.isFalse(yield* annotating);
+        yield* clips.toggle;
+        yield* clips.annotate(true);
+        assert.isTrue(yield* annotating);
+        yield* clips.toggle;
+        assert.isFalse(yield* annotating);
+      }).pipe(
+        Effect.provide(
+          kladdWith(
+            ClipCaptureTest({ annotate: (on) => Ref.update(switched, (all) => [...all, on]) }),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(yield* Ref.get(switched), [true]);
+    }),
   );
 
   it.effect("stopping the session stops its clip, and no clip starts after it", () =>

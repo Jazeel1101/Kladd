@@ -83,11 +83,19 @@ enum SessionCommand: Equatable {
   case clipStop
   /// `screenshot <file.png>`: saves the main display there.
   case screenshot(URL)
+  /// `annotate on|off`: the clip's ink draws without ⇧, or no longer.
+  case annotate(Bool)
 
   init?(_ line: String) {
-    if line == "clip-stop" {
+    switch line {
+    case "clip-stop":
       self = .clipStop
       return
+    case "annotate on", "annotate off":
+      self = .annotate(line == "annotate on")
+      return
+    default:
+      break
     }
     for (prefix, make) in [("clip-start ", SessionCommand.clipStart), ("screenshot ", SessionCommand.screenshot)] {
       guard line.hasPrefix(prefix) else { continue }
@@ -211,6 +219,9 @@ func secureFieldFocused(_ app: NSRunningApplication) -> Bool {
     case .clipStop:
       guard let clip else { return logError("no clip to stop") }
       clip.stop()
+    case .annotate(let on):
+      guard let clip else { return logError("no clip to annotate") }
+      clip.ink.annotating = on
     }
   }
 
