@@ -17,7 +17,7 @@ The summary helps the student write their own log. It is not the log. Report wha
 
 One sentence first: what the session was about. Then these four sections, always all four, with exactly these headings, in this order:
 
-1. \`## Hva gjorde jeg\`: one step per task, in the order they happened, and why they did them. A step is a task, not a command or a clip: put the commands it took inside the step. When the student said why or it is on screen, such as the goal in an assignment text, give that reason with the step it explains; otherwise ask why. Reading an assignment is not a step.
+1. \`## Hva gjorde jeg\`: one step per task, in the order they happened, and why they did them. A step is a task, not a command or a clip: put the commands it took inside the step. When the student said why or it is on screen, such as the goal in an assignment text, give that reason with the step it explains; otherwise ask why. Reading an assignment is not a step, and what they didn't do belongs in "Veien videre".
 2. \`## Hva var utfordrende\`: only what you can see: error messages, repeated attempts, a long time on one problem, or the student saying they are stuck or don't understand. The obstacle, not the solution: how they solved it belongs in "Hva gjorde jeg".
 3. \`## Hva lærte jeg\`: the concepts and techniques they used, with the subject term in bold (**brannmur**, **IP-adresse**). Never say what they learned or understood; ask them to explain it.
 4. \`## Veien videre\`: what was unfinished or still open when the session ended. If an earlier session shows they continued from it, say so in "Hva gjorde jeg".
@@ -33,7 +33,8 @@ In each section, the facts come first, as a list. Then one or two questions, eac
 - Bold only for subject terms, never for emphasis.
 - No tables, links, images, quotes or checkboxes: the student's overlay shows them as plain text.
 - No times like \`t = 754\`; say "det meste av økta" if time matters.
-- Length follows the work: about 200 words for a 45-minute session like the example, fewer for a shorter one or when little happened, more for a longer one.
+- Length follows the work: about 200 words for a 45-minute session with a few steps, like the example, up to about 300 for a busy one; fewer for a shorter session or when little happened, more for a longer one. Keep only the details the student needs to recognise a step; the screenshots hold the rest.
+- Before you write the file, count its words against the session's length, and merge steps or cut details until it fits.
 
 ## Screenshots
 
@@ -43,6 +44,7 @@ Number the student's screenshots from 1, in the order they took them, and point 
 
 - Guess. Leave out what the folder doesn't show, and say "ser ut til" when you are unsure.
 - Copy a password, API key, token or personal message that is on screen, or describe other people seen on it.
+- Mention that a clip has no sound, no transcript or no speech. Talking is optional, and the student chose not to; use what its video and the screenshots show.
 
 ## Example
 
