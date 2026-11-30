@@ -1,5 +1,5 @@
 {
-  "name": "Kladd",
+  "name": "Staf",
   "icons": [
     {
       "src": "/icon-192.png",
@@ -18,7 +18,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#5B3DF5",
-  "background_color": "#5B3DF5",
+  "theme_color": "#121212",
+  "background_color": "#121212",
   "display": "standalone"
 }
