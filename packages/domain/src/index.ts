@@ -11,5 +11,6 @@ export * from "./Session";
 export * from "./SessionFolder";
 export * from "./SessionFolderName";
 export * from "./Summary";
+export * from "./SummaryFormat";
 export * from "./Window";
 export * from "./WritingTarget";

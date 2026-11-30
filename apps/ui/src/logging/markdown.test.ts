@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { summaryFormat } from "@kladd/domain";
 import { parseInline, parseMarkdown } from "./markdown";
 
 const text = (value: string) => ({ type: "text", text: value }) as const;
@@ -80,5 +81,23 @@ describe("parseMarkdown", () => {
       blocks.map((block) => block.type),
       ["paragraph", "list"],
     );
+  });
+});
+
+describe("the summary format's example", () => {
+  const example = /```markdown\n([\s\S]*?)\n```/.exec(summaryFormat)?.[1] ?? "";
+
+  it("renders as the four log sections, each ending in a question in italics", () => {
+    const blocks = parseMarkdown(example);
+    assert.deepStrictEqual(
+      blocks.filter((block) => block.type === "heading"),
+      ["Hva gjorde jeg", "Hva var utfordrende", "Hva lærte jeg", "Veien videre"].map(
+        (heading) => ({ type: "heading", level: 2, inline: [text(heading)] }) as const,
+      ),
+    );
+    const beforeEachHeading = blocks.filter((_, i) => blocks[i + 1]?.type === "heading").slice(1);
+    for (const block of [...beforeEachHeading, blocks.at(-1)]) {
+      assert.strictEqual(block?.type === "paragraph" && block.inline[0]?.type, "em");
+    }
   });
 });
