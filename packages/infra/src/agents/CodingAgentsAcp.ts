@@ -159,19 +159,14 @@ export const CodingAgentsAcp = (
           return server;
         });
 
-      const runPrompt = Effect.fn("CodingAgentsAcp.run")(function* (prompt: AgentPrompt) {
-        const agent = agents[prompt.agent];
+      /** One run, in its own scope: the agent has stopped once it closes. */
+      const runAgent = Effect.fn("CodingAgentsAcp.runAgent")(function* (
+        prompt: AgentPrompt,
+        agent: AcpAgent,
+      ) {
         const homeDir = yield* home;
         const cli = yield* find(agent, homeDir);
         const { command, args, env } = agent.command(cli, runtime);
-        // A folder that was there before the run is the student's, not the agent's.
-        const made: Array<string> = [];
-        for (const folder of agent.leaves) {
-          const there = yield* fs
-            .exists(path.join(prompt.cwd, folder))
-            .pipe(Effect.orElseSucceed(() => true));
-          if (!there) made.push(folder);
-        }
         const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const handle = yield* spawner
           .spawn(
@@ -276,16 +271,31 @@ export const CodingAgentsAcp = (
               return yield* failed(`${agent.name}: ${reason}${tail === "" ? "" : `\n${tail}`}`);
             }),
           ),
+        );
+        if (end.stopReason !== "end_turn") {
+          return yield* failed(`${agent.name} stopped: ${end.stopReason}`);
+        }
+      }, Effect.scoped);
+
+      const runPrompt = Effect.fn("CodingAgentsAcp.run")(function* (prompt: AgentPrompt) {
+        const agent = agents[prompt.agent];
+        // A folder that was there before the run is the student's, not the agent's.
+        const made: Array<string> = [];
+        for (const folder of agent.leaves) {
+          const there = yield* fs
+            .exists(path.join(prompt.cwd, folder))
+            .pipe(Effect.orElseSucceed(() => true));
+          if (!there) made.push(folder);
+        }
+        // After the agent has stopped, so it can't make them again on its way out.
+        yield* runAgent(prompt, agent).pipe(
           Effect.ensuring(
             Effect.forEach(made, (folder) =>
               fs.remove(path.join(prompt.cwd, folder), { recursive: true, force: true }),
             ).pipe(Effect.ignore),
           ),
         );
-        if (end.stopReason !== "end_turn") {
-          return yield* failed(`${agent.name} stopped: ${end.stopReason}`);
-        }
-      }, Effect.scoped);
+      });
 
       return CodingAgents.of({ run: runPrompt });
     }),
