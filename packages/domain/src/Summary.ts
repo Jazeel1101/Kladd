@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import type { CodingAgentId } from "./CodingAgent";
 import { sessionFiles } from "./SessionFolder";
+import { summaryFormat } from "./SummaryFormat";
 
 /** The summary agent could not write `summary.md`: no agent installed, not logged in, or it failed. */
 export class SummaryFailed extends Schema.TaggedError<
@@ -21,10 +22,10 @@ export const summaryAgent: { readonly agent: CodingAgentId; readonly model: stri
 export const summaryInstructions = (frames: boolean) =>
   [
     "You summarize one work session of a vocational student (16–19) for their work log.",
-    `The current folder is the session folder. Start with \`${sessionFiles.overview}\`: it says what the folder holds and how to read it. Other sessions are in the folder above; read them only to see what came before.`,
+    `The current folder is the session folder. Start with \`${sessionFiles.overview}\`: it says what the folder holds and how to read it. Other sessions are in the folder above, named by when they started. Read the \`${sessionFiles.summary}\` of the one just before this, if it has one, to see what this session continued; read the others only if you need to.`,
     `Look at every screenshot the student took and read every clip's transcript.${frames ? " To see a moment of a clip's video, call `frame_at` with the clip and a time, then read the image it returns." : ""}`,
-    `Then write \`${sessionFiles.summary}\` in this folder, and nothing else: what the student worked on, in order, with the times (session \`t\`) and the files you saw it in, so they can write their log from it. Stick to what the folder shows; do not guess.`,
-    "Write in the language the student speaks in the clips, or else the language on their screen. If that is unclear, write Norwegian bokmål.",
+    `Then write \`${sessionFiles.summary}\` in this folder, and nothing else, in this format:`,
+    summaryFormat,
   ].join("\n\n");
 
 /**
