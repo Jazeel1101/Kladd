@@ -81,7 +81,8 @@ export const SummaryAgentLive = Layer.effect(
     return SummaryAgent.of({
       summarize: (folder) =>
         summarize(folder).pipe(
-          Effect.tapError(() =>
+          // On interruption too, such as Kladd quitting: a partial file would mark the folder finished.
+          Effect.onError(() =>
             fs.remove(path.join(folder, sessionFiles.summary), { force: true }).pipe(Effect.ignore),
           ),
         ),

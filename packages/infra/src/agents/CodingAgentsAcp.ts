@@ -41,7 +41,7 @@ export interface AcpAgent {
   readonly name: string;
   readonly locations: (home: string) => ReadonlyArray<string>;
   readonly command: (cli: string, runtime: AcpRuntime) => AgentCommand;
-  /** Folders it leaves in its working folder, which Kladd removes after the run. */
+  /** Folders it leaves in its working folder, which Kladd removes after the run if it made them. */
   readonly leaves: ReadonlyArray<string>;
 }
 
@@ -63,7 +63,14 @@ export const acpAgents: Readonly<Record<CodingAgentId, AcpAgent>> = {
       "/usr/local/bin/claude",
     ],
     command: (cli, runtime) =>
-      shipped(runtime, "@agentclientprotocol/claude-agent-acp", { CLAUDE_CODE_EXECUTABLE: cli }),
+      shipped(runtime, "@agentclientprotocol/claude-agent-acp", {
+        CLAUDE_CODE_EXECUTABLE: cli,
+        // Nothing of Kladd's use goes to Anthropic but the model's traffic.
+        DISABLE_TELEMETRY: "1",
+        DISABLE_ERROR_REPORTING: "1",
+        DISABLE_AUTOUPDATER: "1",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      }),
     leaves: [".claude"],
   },
   codex: {
@@ -157,6 +164,14 @@ export const CodingAgentsAcp = (
         const homeDir = yield* home;
         const cli = yield* find(agent, homeDir);
         const { command, args, env } = agent.command(cli, runtime);
+        // A folder that was there before the run is the student's, not the agent's.
+        const made: Array<string> = [];
+        for (const folder of agent.leaves) {
+          const there = yield* fs
+            .exists(path.join(prompt.cwd, folder))
+            .pipe(Effect.orElseSucceed(() => true));
+          if (!there) made.push(folder);
+        }
         const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const handle = yield* spawner
           .spawn(
@@ -262,7 +277,7 @@ export const CodingAgentsAcp = (
             }),
           ),
           Effect.ensuring(
-            Effect.forEach(agent.leaves, (folder) =>
+            Effect.forEach(made, (folder) =>
               fs.remove(path.join(prompt.cwd, folder), { recursive: true, force: true }),
             ).pipe(Effect.ignore),
           ),

@@ -23,18 +23,25 @@ describe("allowOption", () => {
   });
 });
 
-/** Claude Code "installed" at `cli`, started as `cli` with no arguments, leaving `.claude/`. */
+/**
+ * Claude Code "installed" at `cli`, which makes its `.claude/` and exits before it speaks ACP, as
+ * a broken install or a missing login would.
+ */
 const claudeAt = (cli: string): AcpAgent => ({
   ...acpAgents.claude,
   locations: () => [cli],
-  command: () => ({ command: cli, args: [], env: {} }),
+  command: () => ({ command: cli, args: ["-c", "mkdir -p .claude/agent; exit 1"], env: {} }),
 });
 
-const runClaude = (cli: string) =>
+/** Runs Claude Code at `cli` in a folder, with the student's own `.claude/settings.json` or not. */
+const runClaude = (cli: string, studentSettings: boolean) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const cwd = yield* fs.makeTempDirectoryScoped();
-    yield* fs.makeDirectory(`${cwd}/.claude`);
+    if (studentSettings) {
+      yield* fs.makeDirectory(`${cwd}/.claude`);
+      yield* fs.writeFileString(`${cwd}/.claude/settings.json`, "{}");
+    }
     const failure = yield* Effect.flatMap(CodingAgents, (agents) =>
       agents.run({ agent: "claude", model: "claude-sonnet-5-5", cwd, tools: [], prompt: () => "" }),
     ).pipe(
@@ -50,24 +57,35 @@ const runClaude = (cli: string) =>
       ),
       Effect.flip,
     );
-    return { failure, left: yield* fs.exists(`${cwd}/.claude`) };
+    return {
+      failure,
+      agentFolder: yield* fs.exists(`${cwd}/.claude`),
+      settings: yield* fs.exists(`${cwd}/.claude/settings.json`),
+    };
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 describe("CodingAgentsAcp", () => {
   it.effect("fails when the agent is not installed", () =>
     Effect.gen(function* () {
-      const { failure } = yield* runClaude("/no/such/claude");
+      const { failure } = yield* runClaude("/no/such/claude", false);
       assert.strictEqual(failure.reason, "Claude Code is not installed");
     }),
   );
 
   it.effect(
-    "fails, naming the agent, when it exits before it speaks ACP, and cleans up after it",
+    "fails, naming the agent, when it exits before it speaks ACP, and removes what it made",
     () =>
       Effect.gen(function* () {
-        const { failure, left } = yield* runClaude("/usr/bin/false");
+        const { failure, agentFolder } = yield* runClaude("/bin/sh", false);
         assert.match(failure.reason, /^Claude Code: /);
-        assert.isFalse(left);
+        assert.isFalse(agentFolder);
       }),
+  );
+
+  it.effect("keeps a .claude/ that was there before the run", () =>
+    Effect.gen(function* () {
+      const { settings } = yield* runClaude("/bin/sh", true);
+      assert.isTrue(settings);
+    }),
   );
 });

@@ -12,7 +12,7 @@ export interface AgentToolResult {
 export interface AgentTool {
   readonly name: string;
   readonly description: string;
-  /** Checks the agent's input, and describes it to the agent as JSON Schema. */
+  /** Checks the agent's input as sent, and describes it to the agent as JSON Schema; `run` decodes it. */
   readonly input: StandardSchemaV1<unknown, unknown> & StandardJSONSchemaV1<unknown, unknown>;
   readonly run: (input: unknown) => Effect.Effect<AgentToolResult>;
 }
@@ -26,7 +26,7 @@ export const agentTool = <A, I>(tool: {
 }): AgentTool => ({
   name: tool.name,
   description: tool.description,
-  input: Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(tool.input)),
+  input: Schema.toStandardSchemaV1(Schema.toStandardJSONSchemaV1(Schema.toEncoded(tool.input))),
   run: (input) =>
     Schema.decodeUnknownEffect(tool.input)(input).pipe(
       Effect.flatMap(tool.run),

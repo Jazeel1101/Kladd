@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { SummaryAgent } from "@kladd/core";
+import { CodingAgents, SummaryAgent } from "@kladd/core";
 import { CodingAgentsLog, CodingAgentsTest, VideoFramesTest } from "@kladd/core/testing";
 import { CodingAgentFailed, summaryAgent } from "@kladd/domain";
-import { Effect, FileSystem, Layer, Ref } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Layer, Ref } from "effect";
 import { SummaryAgentLive } from "./SummaryAgentLive";
 
 const summarize = (agents: ReturnType<typeof CodingAgentsTest>, before?: string) =>
@@ -71,5 +71,38 @@ describe("SummaryAgentLive", () => {
       );
       assert.isFalse(kept);
     }),
+  );
+
+  it.effect(
+    "removes a partial summary.md when the summary is interrupted, as when Kladd quits",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const writing = yield* Deferred.make<void>();
+        // An agent that writes half a summary, then never ends its turn.
+        const stuck = Layer.succeed(
+          CodingAgents,
+          CodingAgents.of({
+            run: () =>
+              fs
+                .writeFileString(`${folder}/summary.md`, "# Half")
+                .pipe(
+                  Effect.orDie,
+                  Effect.andThen(Deferred.succeed(writing, undefined)),
+                  Effect.andThen(Effect.never),
+                ),
+          }),
+        );
+        const summarizing = yield* Effect.flatMap(SummaryAgent, (agent) =>
+          agent.summarize(folder),
+        ).pipe(
+          Effect.provide(SummaryAgentLive.pipe(Layer.provide([stuck, VideoFramesTest()]))),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(writing);
+        yield* Fiber.interrupt(summarizing);
+        assert.isFalse(yield* fs.exists(`${folder}/summary.md`));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
