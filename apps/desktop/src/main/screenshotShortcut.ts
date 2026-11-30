@@ -1,6 +1,7 @@
 import { OverlayWindows, Screenshots } from "@kladd/core";
 import { Effect, Layer } from "effect";
-import { captureErrorMessage, registerShortcut } from "./globalShortcut";
+import { captureErrorMessage } from "@kladd/domain";
+import { registerShortcut } from "./globalShortcut";
 
 /** ⌃⇧C anywhere during a session: screenshot the whole screen into it and fly it into the pill. */
 export const ScreenshotShortcutLive = Layer.effectDiscard(

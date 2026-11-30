@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import { type InkInput, type InkPoint, finishInk, markOf, noInk, pollInk } from "./Ink";
 
-/** Polls once per point with ⇧ held, 10 ms apart from `from`; nothing may finish meanwhile. */
+/** Polls once per point with ⇧ held unless `shift` is false, 10 ms apart from `from`; nothing may finish meanwhile. */
 const draw = (
   input: InkInput,
   points: ReadonlyArray<InkPoint>,
-  options: { readonly from?: number; readonly otherModifiers?: boolean } = {},
+  options: {
+    readonly from?: number;
+    readonly shift?: boolean;
+    readonly otherModifiers?: boolean;
+  } = {},
 ): InkInput =>
   points.reduce((now, point, index) => {
     const [next, finished] = pollInk(now, {
-      shift: true,
+      shift: options.shift ?? true,
       otherModifiers: options.otherModifiers ?? false,
       point,
       at: (options.from ?? 1) + index / 100,
@@ -69,5 +73,25 @@ describe("pollInk", () => {
       at: 2,
     });
     expect(finished?.points).toHaveLength(line.length);
+  });
+
+  it("draws while annotating as if ⇧ were held", () => {
+    const drawn = draw({ ...noInk, annotating: true }, line, { shift: false });
+    expect(drawn.live?.points).toHaveLength(line.length);
+    const [, finished] = pollInk(
+      { ...drawn, annotating: false },
+      { shift: false, otherModifiers: false, point: [131, 200], at: 2 },
+    );
+    expect(finished?.points).toHaveLength(line.length);
+  });
+
+  it("pauses annotating while another modifier is held", () => {
+    // ⌘C while annotating: nothing draws while ⌘ is held, and drawing goes on once it is let go.
+    const input = draw({ ...noInk, annotating: true }, [[0, 0]], {
+      shift: false,
+      otherModifiers: true,
+    });
+    expect(input.live).toBeNull();
+    expect(finishInk(draw(input, line, { from: 2, shift: false }))?.t).toBe(2);
   });
 });

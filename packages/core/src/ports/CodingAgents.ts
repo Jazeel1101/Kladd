@@ -1,4 +1,4 @@
-import type { CodingAgentFailed, CodingAgentId } from "@kladd/domain";
+import type { AgentActivity, CodingAgentFailed, CodingAgentId } from "@kladd/domain";
 import { Context, Effect, Schema } from "effect";
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "effect/StandardSchema";
 
@@ -45,6 +45,8 @@ export interface AgentPrompt {
   readonly tools: ReadonlyArray<AgentTool>;
   /** The prompt, given the names of the tools that reach the agent: an agent may not take some. */
   readonly prompt: (tools: ReadonlyArray<string>) => string;
+  /** Told of each file the agent reads or edits, once per tool call, as the agent reports it. */
+  readonly onActivity?: (activity: AgentActivity) => Effect.Effect<void>;
 }
 
 /**

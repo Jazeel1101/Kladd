@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
+    "canvas": "node scripts/canvas.ts",
     "typecheck": "effect-tsgo tsc -p tsconfig.json && effect-tsgo tsc -p tsconfig.node.json"
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
+    "@fontsource-variable/geist": "catalog:",
     "@kladd/contract": "workspace:*",
     "@kladd/domain": "workspace:*",
     "@kladd/rpc-electron": "workspace:*",
@@ -22,6 +24,7 @@
     "tailwind-merge": "catalog:"
   },
   "devDependencies": {
+    "@doop-design/cli": "catalog:",
     "@effect/vitest": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",

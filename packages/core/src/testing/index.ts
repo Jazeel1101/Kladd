@@ -4,6 +4,7 @@
  */
 import {
   type AccessibilityPermission,
+  type AgentActivity,
   type CaptureMode,
   type ClipInfo,
   type CodingAgentFailed,
@@ -84,18 +85,23 @@ export const ScreenCaptureTest = {
 /**
  * Writes nothing; starts and stops at once, or after running `start` or `stop`: Effect.sleep for
  * the helper's latency, Effect.never for a start that never reports ready, a failure for one that
- * fails.
+ * fails. Runs `annotate` for each Annotate switch.
  */
 export const ClipCaptureTest = (
   wait: {
     readonly start?: Effect.Effect<void, ScreenCaptureFailed>;
     readonly stop?: Effect.Effect<void>;
+    readonly annotate?: (on: boolean) => Effect.Effect<void>;
   } = {},
 ) =>
   Layer.succeed(
     ClipCapture,
     ClipCapture.of({
-      start: () => Effect.as(wait.start ?? Effect.void, { stop: wait.stop ?? Effect.void }),
+      start: () =>
+        Effect.as(wait.start ?? Effect.void, {
+          stop: wait.stop ?? Effect.void,
+          annotate: wait.annotate ?? (() => Effect.void),
+        }),
     }),
   );
 
@@ -463,14 +469,27 @@ export class CodingAgentsLog extends Context.Service<
   Ref.Ref<ReadonlyArray<AgentPrompt>>
 >()("kladd/core/testing/CodingAgentsLog") {}
 
-/** Runs no agent. Given a CodingAgentFailed, every run fails with it after it is logged. */
-export const CodingAgentsTest = (failure?: CodingAgentFailed) =>
+/**
+ * Runs no agent. Each run reports `activities`, their paths relative to its `cwd`; given a
+ * CodingAgentFailed, it then fails with it.
+ */
+export const CodingAgentsTest = (
+  failure?: CodingAgentFailed,
+  activities: ReadonlyArray<AgentActivity> = [],
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const log = yield* Ref.make<ReadonlyArray<AgentPrompt>>([]);
       const agents = CodingAgents.of({
         run: (prompt) =>
           Ref.update(log, (prompts) => [...prompts, prompt]).pipe(
+            Effect.andThen(
+              Effect.forEach(activities, ({ kind, path }) =>
+                prompt.onActivity === undefined
+                  ? Effect.void
+                  : prompt.onActivity({ kind, path: `${prompt.cwd}/${path}` }),
+              ),
+            ),
             Effect.andThen(failure === undefined ? Effect.void : Effect.fail(failure)),
           ),
       });
@@ -487,14 +506,25 @@ export class SummaryAgentLog extends Context.Service<
   Ref.Ref<ReadonlyArray<string>>
 >()("kladd/core/testing/SummaryAgentLog") {}
 
-/** Writes no file. Given a SummaryFailed, every summarize fails with it after it is logged. */
-export const SummaryAgentTest = (failure?: SummaryFailed) =>
+/**
+ * Writes no file. Each summarize reports `activities`, their paths relative to its folder; given a
+ * SummaryFailed, it then fails with it.
+ */
+export const SummaryAgentTest = (
+  failure?: SummaryFailed,
+  activities: ReadonlyArray<AgentActivity> = [],
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const log = yield* Ref.make<ReadonlyArray<string>>([]);
       const agent = SummaryAgent.of({
-        summarize: (folder) =>
+        summarize: (folder, onActivity) =>
           Ref.update(log, (folders) => [...folders, folder]).pipe(
+            Effect.andThen(
+              Effect.forEach(activities, ({ kind, path }) =>
+                onActivity({ kind, path: `${folder}/${path}` }),
+              ),
+            ),
             Effect.andThen(failure === undefined ? Effect.void : Effect.fail(failure)),
           ),
       });

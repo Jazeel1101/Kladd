@@ -15,6 +15,7 @@
 //         clip-stop                  answers "clip-stopped" once the files are done, or
 //                                    "clip-failed <reason>" (also instead of "clip-recording")
 //         screenshot <file.png>      answers "screenshot-saved <file.png>" or "screenshot-failed <file.png>"
+//         annotate on|off            the clip's ink draws without ⇧ (Ink.swift), or no longer; no answer
 //   kladd-capture accessibility-status                    Accessibility: prints "granted" or "denied"
 //   kladd-capture accessibility-request --app <Kladd.app> [--timeout s]
 //   kladd-capture focus [--exclude-pid pid]               prints a FocusSnapshot as JSON (Focus.swift)

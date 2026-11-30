@@ -18,6 +18,7 @@ import {
   pauseSession,
   resumeSession,
   sessionState,
+  type SummaryFailed,
   type SummaryStatus,
 } from "@kladd/domain";
 import {
@@ -110,6 +111,11 @@ export class Sessions extends Context.Service<
     readonly pause: Effect.Effect<Session, NoActiveSession>;
     /** Resumes the paused session, so it captures again. One not paused stays as it is. */
     readonly resume: Effect.Effect<Session, NoActiveSession>;
+    /**
+     * The logging overlay's Retry: when the ended session's summary failed, writes it again, in the
+     * background, as `summary` shows. Otherwise does nothing.
+     */
+    readonly retrySummary: Effect.Effect<void>;
     /** The pill's Done: the ended session's log is written. Closes the logging overlay. */
     readonly finishLogging: Effect.Effect<Session, NoEndedSession>;
     /** The open session: active, or ended and waiting for its log. */
@@ -120,7 +126,8 @@ export class Sessions extends Context.Service<
     readonly past: Stream.Stream<ReadonlyArray<PastSession>>;
     /**
      * The ended session's summary, as its folder is finished: being written, written or failed.
-     * Null without an ended session. Now, then every change.
+     * A failure since launch says why; one from before says only that. Null without an ended
+     * session. Now, then every change.
      */
     readonly summary: Stream.Stream<SummaryStatus | null>;
   }
@@ -144,16 +151,27 @@ export class Sessions extends Context.Service<
         readonly folder: string;
         readonly status: SummaryStatus;
       } | null>(null);
-      const writing = { _tag: "Writing" } as const;
-      // What finishing left in the folder: a summary, or none, as the agent failed.
-      const summarized = (folder: string) =>
-        Effect.map(
-          store.summary(folder),
-          Option.match({
-            onNone: (): SummaryStatus => ({ _tag: "Failed" }),
-            onSome: (text): SummaryStatus => ({ _tag: "Written", text }),
-          }),
-        );
+      const writing: SummaryStatus = { _tag: "Writing", steps: [] };
+      // What finishing left: the agent's failure, else the folder's summary, or none, as finishing
+      // failed before the agent ran.
+      const summarized = (folder: string, failed: Option.Option<SummaryFailed>) =>
+        Option.isSome(failed)
+          ? Effect.succeed<SummaryStatus>({
+              _tag: "Failed",
+              cause: failed.value.failure,
+              reason: failed.value.reason,
+            })
+          : Effect.map(
+              store.summary(folder),
+              Option.match({
+                onNone: (): SummaryStatus => ({
+                  _tag: "Failed",
+                  cause: "other",
+                  reason: "Kladd could not finish the session folder.",
+                }),
+                onSome: (text): SummaryStatus => ({ _tag: "Written", text }),
+              }),
+            );
       const running = yield* Ref.make(Option.none<Running>());
       // Start, end and finishLogging check, then change, the open session; one at a time.
       const exclusive = Semaphore.withPermit(yield* Semaphore.make(1));
@@ -165,15 +183,32 @@ export class Sessions extends Context.Service<
       // once it may run: a session ended at launch is then finished, and summarized, once.
       const oneAtATime = Semaphore.withPermit(yield* Semaphore.make(1));
       const finish = (folder: string) =>
-        finishSession(folder).pipe(
+        finishSession(folder, (steps) =>
+          // Only while this folder's summary is still being written: logging may have closed it.
+          SubscriptionRef.update(summary, (now) =>
+            now?.folder === folder && now.status._tag === "Writing"
+              ? { folder, status: { _tag: "Writing" as const, steps } }
+              : now,
+          ),
+        ).pipe(
           Effect.provideService(SessionStore, store),
           Effect.provideService(Clips, clips),
           Effect.provideService(SummaryAgent, summaryAgent),
-          Effect.ignoreCause({ log: "Warn", message: "Could not finish the session folder" }),
-          Effect.andThen(
+          Effect.as(Option.none<SummaryFailed>()),
+          Effect.catchTag("SummaryFailed", (error) =>
+            Effect.logWarning("No summary for the session", error.reason).pipe(
+              Effect.as(Option.some(error)),
+            ),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not finish the session folder", cause).pipe(
+              Effect.as(Option.none<SummaryFailed>()),
+            ),
+          ),
+          Effect.flatMap((failed) =>
             Effect.gen(function* () {
               if ((yield* SubscriptionRef.get(summary))?.folder !== folder) return;
-              const status = yield* summarized(folder);
+              const status = yield* summarized(folder, failed);
               // Logging may have closed it meanwhile.
               yield* SubscriptionRef.update(summary, (now) =>
                 now?.folder === folder ? { folder, status } : now,
@@ -337,7 +372,11 @@ export class Sessions extends Context.Service<
           const status: SummaryStatus = Option.isSome(written)
             ? { _tag: "Written", text: written.value }
             : (yield* store.finished(folder))
-              ? { _tag: "Failed" }
+              ? {
+                  _tag: "Failed",
+                  cause: "other",
+                  reason: "The summary failed before Kladd restarted.",
+                }
               : writing;
           yield* SubscriptionRef.set(summary, { folder, status });
           yield* SubscriptionRef.set(open, Option.some(unlogged));
@@ -430,6 +469,15 @@ export class Sessions extends Context.Service<
         return resumed;
       }).pipe(exclusive, Effect.withSpan("Sessions.resume"));
 
+      const retrySummary = Effect.gen(function* () {
+        const failed = yield* SubscriptionRef.modify(summary, (now) =>
+          now?.status._tag === "Failed"
+            ? [now.folder, { folder: now.folder, status: writing }]
+            : [null, now],
+        );
+        if (failed !== null) yield* finishInBackground(failed);
+      }).pipe(Effect.withSpan("Sessions.retrySummary"));
+
       const finishLogging = Effect.gen(function* () {
         const logged = yield* Effect.gen(function* () {
           const current = yield* SubscriptionRef.get(open);
@@ -474,6 +522,7 @@ export class Sessions extends Context.Service<
         end,
         pause,
         resume,
+        retrySummary,
         finishLogging,
         current: Effect.map(
           SubscriptionRef.get(open),

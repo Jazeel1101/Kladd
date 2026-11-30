@@ -67,7 +67,7 @@ const clipCapture = Layer.unwrap(
           .pipe(
             Effect.orDie,
             Effect.andThen(Ref.update(log, (l) => ({ ...l, started: [...l.started, dir] }))),
-            Effect.as({ stop }),
+            Effect.as({ stop, annotate: () => Effect.void }),
           ),
     });
     return Layer.mergeAll(Layer.succeed(ClipCapture, capture), Layer.succeed(ClipCaptureLog, log));

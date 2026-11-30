@@ -50,6 +50,11 @@ export default defineConfig({
           "kladd/no-any": "off",
         },
       },
+      // Keyframery's components, copied from its registry as they ship: not Kladd's code.
+      {
+        files: ["apps/ui/src/components/keyframery/**", "apps/ui/src/lib/keyframery.tsx"],
+        rules: { ...off(kladdRules), "no-unused-expressions": "off" },
+      },
       // Build config and dev tooling are plain Node scripts, not app code.
       { files: ["tools/**", "**/scripts/**", "**/vite.config.ts"], rules: off(kladdRules) },
     ],

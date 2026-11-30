@@ -7,9 +7,11 @@ import Testing
 @testable import kladd_capture
 
 /// Polls `input` once per point, 10 ms apart from `from`.
-func draw(_ input: inout InkInput, _ points: [CGPoint], from: Double = 1, otherModifiers: Bool = false) {
+func draw(
+  _ input: inout InkInput, _ points: [CGPoint], from: Double = 1, shift: Bool = true, otherModifiers: Bool = false
+) {
   for (index, point) in points.enumerated() {
-    let finished = input.poll(shift: true, otherModifiers: otherModifiers, point: point, at: from + Double(index) / 100)
+    let finished = input.poll(shift: shift, otherModifiers: otherModifiers, point: point, at: from + Double(index) / 100)
     #expect(finished == nil)
   }
 }
@@ -53,6 +55,27 @@ let line = (0...10).map { CGPoint(x: 100 + Double($0) * 3, y: 200) }
   draw(&input, line)
   let finished = input.poll(shift: true, otherModifiers: false, point: nil, at: 2)
   #expect(finished?.points.count == line.count)
+}
+
+@Test func annotatingDrawsAsIfShiftWereHeld() {
+  var input = InkInput()
+  input.annotating = true
+  draw(&input, line, shift: false)
+  #expect(input.live?.points.count == line.count)
+  input.annotating = false
+  let finished = input.poll(shift: false, otherModifiers: false, point: line.last, at: 2)
+  #expect(finished?.points.count == line.count)
+}
+
+@Test func aModifierPausesAnnotatingWhileHeld() {
+  var input = InkInput()
+  input.annotating = true
+  // ⌘C while annotating: nothing draws while ⌘ is held, and drawing goes on once it is let go.
+  let none = input.poll(shift: false, otherModifiers: true, point: CGPoint(x: 0, y: 0), at: 1)
+  #expect(none == nil)
+  #expect(input.live == nil)
+  draw(&input, line, from: 2, shift: false)
+  #expect(input.finish()?.t == 2)
 }
 
 @Test func inkHoldsThenFades() {

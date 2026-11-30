@@ -1,87 +1,256 @@
-import { useAtomValue } from "@effect/atom-react";
-import { clock, closedLoggingOverlay, elapsed, type WritingTarget } from "@kladd/domain";
-import { DateTime } from "effect";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { screenshotUrl } from "@kladd/contract";
+import { closedLoggingOverlay, type Screenshot, type SummaryStatus } from "@kladd/domain";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useRef } from "react";
-import { liquidColor } from "../lib/liquid";
-import { sessionAtom } from "../session/atoms";
-import { loggingOverlayAtom, summaryAtom } from "./atoms";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Button } from "../components/keyframery/button";
+import {
+  CodeBlock,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "../components/keyframery/code-block";
+import { Trace, TraceIcon, TraceLine, TraceTitle } from "../components/keyframery/trace";
+import { OverlayShell, type Side } from "../lib/OverlayShell";
+import { finishLoggingAtom, pastSessionsAtom, sessionAtom } from "../session/atoms";
+import { useClickThrough } from "../windows/useClickThrough";
+import { type Captures, CapturesContext, Images, ImagesButton } from "./Captures";
+import { copyScreenshotAtom, loggingOverlayAtom, retrySummaryAtom, summaryAtom } from "./atoms";
 import { Summary } from "./Summary";
 
-/** Where the student writes, as the app adapter reports it: "Microsoft OneNote › Uke 3". */
-const where = ({ app, document }: WritingTarget): string => {
-  const parts = [app, document].filter((part) => part !== null);
-  return parts.length === 0 ? "Finner ikke hvor du skriver" : `Følger: ${parts.join(" › ")}`;
+/**
+ * The corner the tab sits under: the one nearest the middle of the screen, so it points into the
+ * room between the overlay and the app it is beside. Core moves the window as the app moves.
+ */
+const useSide = (): Side => {
+  const measure = (): Side => {
+    // Chromium's: where the window's display starts, in the same points as screenX.
+    const { screen } = window;
+    const left =
+      "availLeft" in screen && typeof screen.availLeft === "number" ? screen.availLeft : 0;
+    return window.screenX + window.innerWidth / 2 > left + screen.availWidth / 2 ? "left" : "right";
+  };
+  const [side, setSide] = useState(measure);
+  useEffect(() => {
+    const timer = setInterval(() => setSide(measure()), 500);
+    return () => clearInterval(timer);
+  }, []);
+  return side;
 };
 
-/** The session's time and where the student writes, over the panel's title. */
-const Header = ({
-  title,
-  time,
-  target,
+const Command = ({ code, title }: { readonly code: string; readonly title: string }) => (
+  <CodeBlock code={code} language="bash" wrap>
+    <CodeBlockHeader>
+      <CodeBlockTitle>{title}</CodeBlockTitle>
+      <CodeBlockCopyButton className="ms-auto" />
+    </CodeBlockHeader>
+    <CodeBlockContent />
+  </CodeBlock>
+);
+
+/** What a failed summary says, by cause: the cause as the title, the fix to copy. */
+const failure = {
+  "not-installed": {
+    title: "Claude Code mangler",
+    label: "Terminal",
+    code: () => "curl -fsSL https://claude.ai/install.sh | bash",
+  },
+  "not-logged-in": {
+    title: "Claude Code er ikke logget inn",
+    label: "Terminal",
+    code: () => "claude\n/login",
+  },
+  other: {
+    title: "Oppsummeringen stoppet",
+    label: "Feilmelding",
+    code: (reason: string) => reason,
+  },
+} as const;
+
+/** A failed summary: what went wrong, how to fix it, and Retry. The recordings are safe either way. */
+const Failed = ({
+  status,
+  onRetry,
 }: {
-  readonly title: string;
-  readonly time: string | null;
-  readonly target: WritingTarget;
-}) => (
-  <header className="flex shrink-0 flex-col gap-1 px-4 pt-3.5 pb-3 select-none">
-    <p className="flex min-w-0 items-center gap-2 text-[11.5px] text-zinc-500">
-      {time !== null && (
-        <span className="flex shrink-0 items-center gap-1.5 font-semibold text-zinc-300 tabular-nums">
-          <span className="size-1.5 rounded-full bg-zinc-500" aria-hidden />
-          {time}
-        </span>
-      )}
-      <span className="truncate">{where(target)}</span>
-    </p>
-    <h1 className="text-[14px] font-semibold tracking-[-0.01em] text-zinc-50">{title}</h1>
-  </header>
-);
-
-const Setting = ({ title, text }: { readonly title: string; readonly text: string }) => (
-  <li className="flex flex-col gap-1 rounded-2xl border border-white/5 bg-white/5 px-3.5 py-3">
-    <div className="flex items-center justify-between gap-2">
-      <p className="font-medium text-zinc-100">{title}</p>
-      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-400">
-        Kommer snart
-      </span>
+  readonly status: Extract<SummaryStatus, { _tag: "Failed" }>;
+  readonly onRetry: () => void;
+}) => {
+  const { title, label, code } = failure[status.cause];
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="flex items-center gap-2 font-medium text-foreground">
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          className="size-4 shrink-0 text-muted-foreground"
+          aria-hidden
+        >
+          <circle cx="8" cy="8" r="6" />
+          <path d="M8 5v3.5M8 11h.01" />
+        </svg>
+        {title}
+      </p>
+      <Command code={code(status.reason)} title={label} />
+      <Button size="sm" className="self-start" onClick={onRetry}>
+        Prøv igjen
+      </Button>
     </div>
-    <p className="text-zinc-400">{text}</p>
-  </li>
-);
+  );
+};
 
-/** The log's settings, swapped in for the summary by the pill's settings button. */
-const LogSettings = () => (
-  <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3 leading-relaxed">
-    <Setting title="Språkmodell" text="Hvilken modell som skriver loggen." />
-    <Setting
-      title="Nøkkel eller abonnement"
-      text="Din egen nøkkel eller ditt abonnement. Den blir på denne Macen, og loggen går bare dit."
-    />
-  </ul>
+type Writing = Extract<SummaryStatus, { _tag: "Writing" }>;
+
+const stepTitle = (step: Writing["steps"][number]): string => {
+  switch (step._tag) {
+    case "Read":
+      return "Leste økta";
+    case "Screenshots":
+      return step.count === 1 ? "1 skjermbilde" : `${step.count} skjermbilder`;
+    case "Clip":
+      return `Klipp ${step.at}`;
+    case "Write":
+      return "Skriver";
+  }
+};
+
+/**
+ * While the student's own Claude Code writes the summary: what it has read, step by step, the last
+ * one running, and the writing still to come.
+ */
+const Writing = ({ status }: { readonly status: Writing }) => {
+  const last = status.steps.at(-1);
+  const lines = [
+    ...status.steps.map((step, i) => ({
+      title: stepTitle(step),
+      status: i === status.steps.length - 1 ? ("running" as const) : undefined,
+    })),
+    ...(last === undefined
+      ? [{ title: "Leser økta", status: "running" as const }]
+      : last._tag === "Write"
+        ? []
+        : [{ title: "Skriver", status: "pending" as const }]),
+  ];
+  return (
+    <Trace aria-label="Claude Code skriver oppsummeringen">
+      {lines.map((line, i) => (
+        <TraceLine key={i} status={line.status}>
+          <TraceIcon />
+          <TraceTitle>{line.title}</TraceTitle>
+        </TraceLine>
+      ))}
+    </Trace>
+  );
+};
+
+/** What the overlay does when the student acts; the app's call main, the design canvas's nothing. */
+export interface LoggingActions {
+  readonly done: () => void;
+  readonly retry: () => void;
+}
+
+const Body = ({
+  status,
+  shots,
+  onRetry,
+}: {
+  readonly status: SummaryStatus | null;
+  readonly shots: ReadonlyArray<Screenshot>;
+  readonly onRetry: () => void;
+}): ReactNode => {
+  switch (status?._tag) {
+    case undefined:
+      return null;
+    case "Writing":
+      return <Writing status={status} />;
+    case "Failed":
+      return <Failed status={status} onRetry={onRetry} />;
+    case "Written":
+      return <Summary text={status.text} shots={shots} />;
+  }
+};
+
+/**
+ * The logging overlay as it looks: the summary (or how it is being written, or why it failed), and
+ * the tab with the screenshots toggle, which swaps them in for the summary, and Done.
+ */
+export const LoggingOverlayView = ({
+  status,
+  shots,
+  side,
+  images,
+  onImages,
+  actions,
+}: {
+  readonly status: SummaryStatus | null;
+  readonly shots: ReadonlyArray<Screenshot>;
+  readonly side: Side;
+  readonly images: boolean;
+  readonly onImages: (on: boolean) => void;
+  readonly actions: LoggingActions;
+}) => (
+  <OverlayShell
+    side={side}
+    tab={
+      <>
+        {shots.length > 0 && <ImagesButton shots={shots} on={images} onChange={onImages} />}
+        <Button variant="primary" size="sm" onClick={actions.done}>
+          Done
+        </Button>
+      </>
+    }
+  >
+    {images ? (
+      <Images shots={shots} />
+    ) : (
+      <Body status={status} shots={shots} onRetry={actions.retry} />
+    )}
+  </OverlayShell>
 );
 
 /**
  * LoggingOverlay (GLOSSARY: "loggeoverlegg"): the ended session's summary, which the student writes
- * their log from, in the capsule's style. Core opens its window beside the app the student writes
- * in, exactly the panel's size, so it has no empty, click-through parts. Fixed in size; the summary
- * scrolls inside it. It never takes keyboard focus. The pill's settings button swaps in the log's
- * settings, and its Summary and Done close it, so it has no close button.
+ * their log from, beside the app they write in. It never takes keyboard focus. The log's controls
+ * sit on a tab that grows out of its bottom edge, under the corner nearest the middle of the
+ * screen: the screenshots toggle, which swaps them in for the summary, and Done. The window is the
+ * panel and the tab's row; clicks pass through the empty part of that row.
  */
 export const LoggingOverlay = () => {
   const now = useAtomValue(loggingOverlayAtom);
   const state = AsyncResult.isSuccess(now) ? now.value : closedLoggingOverlay;
   const summary = useAtomValue(summaryAtom);
+  const status = AsyncResult.isSuccess(summary) ? summary.value : null;
   const opened = useAtomValue(sessionAtom);
   const session = AsyncResult.isSuccess(opened) ? opened.value : null;
-  // An ended session's time no longer runs.
-  const time = session === null ? null : clock(elapsed(session, DateTime.nowUnsafe()));
-  const panel = useRef<HTMLElement>(null);
+  const past = useAtomValue(pastSessionsAtom);
+  const shots =
+    (AsyncResult.isSuccess(past) && session !== null
+      ? past.value.find((p) => p.session.id === session.id)?.screenshots
+      : undefined) ?? [];
+  const finish = useAtomSet(finishLoggingAtom);
+  const retry = useAtomSet(retrySummaryAtom);
+  const copy = useAtomSet(copyScreenshotAtom);
+  const [images, setImages] = useState(false);
+  const side = useSide();
+  useClickThrough("logging");
+  const captures = useMemo(
+    (): Captures => ({
+      src: screenshotUrl,
+      copy: (shot) => copy({ payload: { session: shot.session, id: shot.id } }),
+    }),
+    [copy],
+  );
 
-  // Fades in each time it opens. Only transform and opacity animate, so the compositor runs it.
+  // Fades in each time it opens, on the summary. Only transform and opacity animate.
+  const shell = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!state.open || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    panel.current?.animate(
+    if (!state.open) return;
+    setImages(false);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    shell.current?.animate(
       [
         { transform: "scale(0.97)", opacity: 0 },
         { transform: "scale(1)", opacity: 1 },
@@ -91,22 +260,20 @@ export const LoggingOverlay = () => {
   }, [state.open]);
 
   return (
-    <section
-      ref={panel}
-      className="flex h-screen w-screen flex-col overflow-hidden rounded-[18px] border border-white/10 text-[12.5px] text-zinc-300 antialiased"
-      style={{ background: liquidColor }}
-    >
-      <Header
-        title={state.panel === "summary" ? "Oppsummering" : "Innstillinger for loggen"}
-        time={time}
-        target={state.target}
-      />
-      <div className="h-px shrink-0 bg-white/10" aria-hidden />
-      {state.panel === "summary" ? (
-        <Summary summary={AsyncResult.isSuccess(summary) ? summary.value : null} />
-      ) : (
-        <LogSettings />
-      )}
-    </section>
+    <div ref={shell} className="h-screen w-screen">
+      <CapturesContext value={captures}>
+        <LoggingOverlayView
+          status={status}
+          shots={shots}
+          side={side}
+          images={images}
+          onImages={setImages}
+          actions={{
+            done: () => finish({ payload: undefined }),
+            retry: () => retry({ payload: undefined }),
+          }}
+        />
+      </CapturesContext>
+    </div>
   );
 };

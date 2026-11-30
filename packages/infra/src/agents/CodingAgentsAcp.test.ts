@@ -3,7 +3,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { CodingAgents } from "@kladd/core";
 import { Effect, FileSystem, Layer } from "effect";
 import { StorageConfig } from "../StorageConfig";
-import { type AcpAgent, CodingAgentsAcp, acpAgents, allowOption } from "./CodingAgentsAcp";
+import {
+  type AcpAgent,
+  CodingAgentsAcp,
+  acpAgents,
+  allowOption,
+  toolActivity,
+} from "./CodingAgentsAcp";
 
 describe("allowOption", () => {
   it("allows once before always, and never rejects", () => {
@@ -23,18 +29,73 @@ describe("allowOption", () => {
   });
 });
 
-/**
- * Claude Code "installed" at `cli`, which makes its `.claude/` and exits before it speaks ACP, as
- * a broken install or a missing login would.
- */
-const claudeAt = (cli: string): AcpAgent => ({
+describe("toolActivity", () => {
+  it("names each file a read or edit tool call names, once, even before its kind is known", () => {
+    const activity = toolActivity();
+    assert.deepStrictEqual(
+      activity({
+        sessionUpdate: "tool_call",
+        toolCallId: "1",
+        title: "Read",
+        kind: "read",
+        locations: [{ path: "/s/overview.md" }],
+      }),
+      [{ kind: "read", path: "/s/overview.md" }],
+    );
+    assert.deepStrictEqual(
+      activity({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "1",
+        status: "completed",
+        locations: [{ path: "/s/overview.md" }],
+      }),
+      [],
+    );
+    assert.deepStrictEqual(
+      activity({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "2",
+        rawInput: { file_path: "a" },
+      }),
+      [],
+    );
+    assert.deepStrictEqual(
+      activity({ sessionUpdate: "tool_call_update", toolCallId: "2", kind: "edit" }),
+      [{ kind: "edit", path: "a" }],
+    );
+    assert.deepStrictEqual(
+      activity({
+        sessionUpdate: "tool_call",
+        toolCallId: "3",
+        title: "ls",
+        kind: "execute",
+        rawInput: { path: "/s" },
+      }),
+      [],
+    );
+  });
+});
+
+/** Makes its `.claude/` and exits before it speaks ACP, as a broken install would. */
+const exitsEarly = "mkdir -p .claude/agent; exit 1";
+
+/** Answers the first request, `initialize`, with ACP's auth_required error, as a logged-out agent does. */
+const wantsLogin = [
+  "read line",
+  `id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -1 | cut -d: -f2)`,
+  `printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"Authentication required"}}\n' "$id"`,
+  "sleep 5",
+].join("; ");
+
+/** Claude Code "installed" at `cli`, which runs `script` with `-c`. */
+const claudeAt = (cli: string, script: string): AcpAgent => ({
   ...acpAgents.claude,
   locations: () => [cli],
-  command: () => ({ command: cli, args: ["-c", "mkdir -p .claude/agent; exit 1"], env: {} }),
+  command: () => ({ command: cli, args: ["-c", script], env: {} }),
 });
 
 /** Runs Claude Code at `cli` in a folder, with the student's own `.claude/settings.json` or not. */
-const runClaude = (cli: string, studentSettings: boolean) =>
+const runClaude = (cli: string, studentSettings: boolean, script = exitsEarly) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const cwd = yield* fs.makeTempDirectoryScoped();
@@ -48,7 +109,7 @@ const runClaude = (cli: string, studentSettings: boolean) =>
       Effect.provide(
         CodingAgentsAcp(
           { node: "/no/node", packageDir: (name) => name },
-          { ...acpAgents, claude: claudeAt(cli) },
+          { ...acpAgents, claude: claudeAt(cli, script) },
         ).pipe(
           Layer.provide(
             Layer.succeed(StorageConfig, StorageConfig.of({ dataDir: cwd, appVersion: "0" })),
@@ -69,6 +130,15 @@ describe("CodingAgentsAcp", () => {
     Effect.gen(function* () {
       const { failure } = yield* runClaude("/no/such/claude", false);
       assert.strictEqual(failure.reason, "Claude Code is not installed");
+      assert.strictEqual(failure.failure, "not-installed");
+    }),
+  );
+
+  it.effect("fails as not logged in when the agent answers with ACP's auth_required", () =>
+    Effect.gen(function* () {
+      const { failure } = yield* runClaude("/bin/sh", false, wantsLogin);
+      assert.strictEqual(failure.failure, "not-logged-in");
+      assert.match(failure.reason, /^Claude Code: Authentication required/);
     }),
   );
 
@@ -78,6 +148,7 @@ describe("CodingAgentsAcp", () => {
       Effect.gen(function* () {
         const { failure, agentFolder } = yield* runClaude("/bin/sh", false);
         assert.match(failure.reason, /^Claude Code: /);
+        assert.strictEqual(failure.failure, "other");
         assert.isFalse(agentFolder);
       }),
   );

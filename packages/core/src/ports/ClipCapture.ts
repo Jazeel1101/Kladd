@@ -5,11 +5,13 @@ import { Context, type Effect, type Scope } from "effect";
 export interface ClipCaptureHandle {
   /** Finishes the clip's files; fails if it could not. */
   readonly stop: Effect.Effect<void, ScreenCaptureFailed>;
+  /** The pill's Annotate: while on, the pointer draws as if ⇧ were held. Off when the clip starts. */
+  readonly annotate: (on: boolean) => Effect.Effect<void>;
 }
 
 /**
  * Port: records one clip (GLOSSARY: "klipp") into its folder: the whole main display, the
- * microphone, and the red strokes the student draws while holding ⇧, which it also shows on
+ * microphone, and the red strokes the student draws while holding ⇧ or with Annotate on, which it also shows on
  * screen. Implemented per OS in packages/platform-<os>. Test double: ClipCaptureTest in ../testing.
  */
 export class ClipCapture extends Context.Service<

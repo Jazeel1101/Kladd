@@ -19,3 +19,8 @@ Kladd-design/
 # AI agent worktrees
 .claude/worktrees/
 .claude/settings.local.json
+
+# The design canvas: built frames and the doop CLI's local state (apps/ui/scripts/canvas.ts)
+dist-canvas
+.doop/*
+!.doop/config.json

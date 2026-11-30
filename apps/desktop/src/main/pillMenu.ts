@@ -1,12 +1,20 @@
 import { Clips, LoggingOverlay, OverlayWindows, Sessions } from "@kladd/core";
-import { clock, elapsed, isPaused, sessionState } from "@kladd/domain";
+import {
+  type MenuAction,
+  type MenuState,
+  clock,
+  elapsed,
+  isPaused,
+  menuEntries,
+  sessionState,
+} from "@kladd/domain";
 import { Menu, type MenuItemConstructorOptions, app } from "electron";
-import { Context, DateTime, Effect, Layer, Option, Stream } from "effect";
-import { PillActions, captureMode } from "./pillActions";
+import { Context, DateTime, Effect, Layer, Option, PubSub, Stream } from "effect";
+import { PillActions } from "./pillActions";
 
 /**
  * Kladd's native menu, which the menu bar item opens, and the pill on right-click: what the
- * session's state allows, the capture mode, past sessions, Settings, Quit. Built fresh each time,
+ * session's state allows, past sessions, Settings, Quit. Built fresh each time,
  * so it always matches the session.
  */
 export class PillMenu extends Context.Service<
@@ -15,6 +23,8 @@ export class PillMenu extends Context.Service<
     readonly build: Effect.Effect<Menu>;
     /** Pops it up at the pointer. */
     readonly open: Effect.Effect<void>;
+    /** Each time the menu changes on its own (past sessions shown or hidden), so the tray rebuilds it. */
+    readonly changes: Stream.Stream<void>;
   }
 >()("kladd/desktop/PillMenu") {}
 
@@ -30,76 +40,61 @@ export const PillMenuLive = Layer.effect(
     // Menu clicks are Electron callbacks, so each action is forked on the app's runtime.
     const run = (effect: Effect.Effect<void>) => () => Effect.runForkWith(context)(effect);
 
+    // Only the menu opens and hides past sessions, so it remembers whether they show.
+    let pastOpen = false;
+    const changed = yield* PubSub.unbounded<void>();
+    const togglePast = Effect.suspend(() => {
+      pastOpen = !pastOpen;
+      return (pastOpen ? windows.show("expanded") : windows.hide("expanded")).pipe(
+        Effect.andThen(PubSub.publish(changed, undefined)),
+      );
+    });
     const build = Effect.gen(function* () {
       const current = yield* sessions.current;
-      const state = Option.map(current, sessionState);
-      // The time stands still while paused, so the menu, rebuilt on resume, shows it as it is.
-      const paused = Option.filter(current, isPaused).pipe(
-        Option.map((session) => clock(elapsed(session, DateTime.nowUnsafe()))),
-      );
       const clip = Option.flatten(yield* Stream.runHead(clips.changes));
       const overlay = yield* Stream.runHead(logging.changes);
       const overlayOpen = Option.exists(overlay, (now) => now.open);
-      const forState: ReadonlyArray<MenuItemConstructorOptions> = Option.match(state, {
-        // Auto mode is coming; until then the mode is shown, not chosen.
-        onNone: () => [
-          { label: "Start session", click: run(actions.start) },
-          { type: "separator" },
-          { label: "Manual", type: "radio", checked: captureMode === "manual" },
-          { label: "Automatic (coming later)", type: "radio", enabled: false },
-        ],
+      const session: MenuState["session"] = Option.match(current, {
+        onNone: () => ({ _tag: "None" }),
         onSome: (now) =>
-          now === "active" && Option.isSome(paused)
-            ? [
-                { label: `Paused at ${paused.value}`, enabled: false },
-                { label: "Resume session", click: run(actions.resume) },
-                { type: "separator" },
-                { label: "End session", click: run(actions.end) },
-              ]
-            : now === "active"
-              ? [
-                  {
-                    label: "Take screenshot",
-                    accelerator: "Control+Shift+C",
-                    click: run(actions.screenshot),
-                  },
-                  {
-                    label: Option.isSome(clip) ? "Stop clip" : "Start clip",
-                    accelerator: "Alt+Shift+C",
-                    click: run(actions.clip),
-                  },
-                  { type: "separator" },
-                  { label: "Pause session", click: run(actions.pause) },
-                  { label: "End session", click: run(actions.end) },
-                ]
-              : [
-                  { label: "Log settings", click: run(logging.toggleSettings) },
-                  {
-                    label: "Summary",
-                    type: "checkbox",
-                    checked: overlayOpen,
-                    click: run(logging.toggle),
-                  },
-                  { label: "Done logging", click: run(actions.finishLogging) },
-                ],
+          sessionState(now) !== "active"
+            ? { _tag: "Logging" }
+            : isPaused(now)
+              ? // The time stands still while paused, so the menu, rebuilt on resume, shows it as it is.
+                { _tag: "Paused", at: clock(elapsed(now, DateTime.nowUnsafe())) }
+              : { _tag: "Recording", clip: Option.isSome(clip) },
       });
-      return Menu.buildFromTemplate([
-        ...forState,
-        { type: "separator" },
-        // Opens it in any state: for trying app adapters in the app the user is in.
-        overlayOpen
-          ? { label: "Hide logging overlay", click: run(logging.close) }
-          : { label: "Show logging overlay", click: run(logging.open) },
-        { type: "separator" },
-        { label: "Past sessions…", click: run(windows.show("expanded")) },
-        { label: "Settings…", click: run(windows.show("settings")) },
-        { label: "Quit Kladd", click: () => app.quit() },
-      ]);
+      const act: Record<MenuAction, Effect.Effect<void>> = {
+        start: actions.start,
+        screenshot: actions.screenshot,
+        clip: actions.clip,
+        pause: actions.pause,
+        resume: actions.resume,
+        end: actions.end,
+        finishLogging: actions.finishLogging,
+        toggleOverlay: overlayOpen ? logging.close : logging.open,
+        togglePast,
+        settings: windows.show("settings"),
+        quit: Effect.sync(() => app.quit()),
+      };
+      return Menu.buildFromTemplate(
+        menuEntries({ session, overlayOpen, pastOpen }).map((entry): MenuItemConstructorOptions => {
+          if (entry === "separator") return { type: "separator" };
+          const { label, action, accelerator } = entry;
+          if (action === undefined) return { label, enabled: false };
+          return {
+            label,
+            ...(accelerator === undefined ? {} : { accelerator }),
+            click: run(act[action]),
+          };
+        }),
+      );
     }).pipe(Effect.withSpan("PillMenu.build"));
 
     return PillMenu.of({
       build,
       open: build.pipe(Effect.map((menu) => menu.popup())),
+      changes: Stream.fromPubSub(changed),
     });
   }),
 );

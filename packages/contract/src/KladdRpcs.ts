@@ -1,6 +1,5 @@
 import {
   ClickThroughWindow,
-  ClosableWindow,
   InkFrame,
   LoggingOverlayState,
   PastSession,
@@ -8,6 +7,7 @@ import {
   ScreenshotSlot,
   ScreenshotTray,
   Session,
+  SessionId,
   SummaryStatus,
 } from "@kladd/domain";
 import { Schema } from "effect";
@@ -43,18 +43,20 @@ export class KladdRpcs extends RpcGroup.make(
     success: Schema.NullOr(SummaryStatus),
     stream: true,
   }),
-  /** Ends the active session; the pill turns to logging mode and the logging overlay opens. */
-  Rpc.make("EndSession"),
-  /** The logging-mode pill's Done: the log is written, and the pill hides. */
+  /** The logging overlay's Done: the log is written, and the overlay closes. */
   Rpc.make("FinishLogging"),
-  /** Like ⌃⇧C: a screenshot into the active session. */
-  Rpc.make("TakeScreenshot"),
   /** Like ⌥⇧C: starts a clip in the active session, or stops the one recording. */
   Rpc.make("ToggleClip"),
-  /** The logging-mode pill's Summary: opens the logging overlay on its summary, or closes it. */
+  /** Whether the pill's Annotate is on (the pointer draws without ⇧), then every change. */
+  Rpc.make("WatchAnnotate", { success: Schema.Boolean, stream: true }),
+  /** The pill's Annotate: turns drawing without ⇧ on or off for the recording clip. */
+  Rpc.make("SetAnnotate", { payload: { on: Schema.Boolean } }),
+  /** Opens the logging overlay, or closes it. */
   Rpc.make("ToggleLoggingOverlay"),
-  /** The logging-mode pill's settings: swaps the overlay between the summary and the log's settings. */
-  Rpc.make("ToggleLogSettings"),
+  /** The logging overlay's Retry: writes a failed summary again. Does nothing unless it failed. */
+  Rpc.make("RetrySummary"),
+  /** The logging overlay's screenshots copy themselves: main puts one on the clipboard. */
+  Rpc.make("CopyScreenshot", { payload: { session: SessionId, id: ScreenshotId } }),
   /** The logging overlay now, then every change. */
   Rpc.make("WatchLoggingOverlay", {
     success: LoggingOverlayState,
@@ -73,7 +75,6 @@ export class KladdRpcs extends RpcGroup.make(
   Rpc.make("LandScreenshot", { payload: { id: ScreenshotId } }),
   /** Where a ⌃⇧C screenshot lands under the pill. The pill sends it once it is placed. */
   Rpc.make("SetScreenshotSlot", { payload: { slot: ScreenshotSlot } }),
-  Rpc.make("HideWindow", { payload: { kind: ClosableWindow } }),
   /**
    * Whether clicks on a window pass through to the apps below. The window is larger than what it
    * draws (the capsule), so the UI turns this off only while the pointer is over it.

@@ -48,6 +48,13 @@ export class Clips extends Context.Service<
     readonly toggle: Effect.Effect<void, ScreenCapturePermissionDenied | ScreenCaptureFailed>;
     /** When the clip recording now started (none without one), then on every start and stop. */
     readonly changes: Stream.Stream<Option.Option<DateTime.Utc>>;
+    /**
+     * The pill's Annotate: while on, the recording clip's pointer draws ink as if ⇧ were held.
+     * Does nothing without a recording clip; turns off when the clip stops.
+     */
+    readonly annotate: (on: boolean) => Effect.Effect<void>;
+    /** Whether Annotate is on now, then every change. */
+    readonly annotating: Stream.Stream<boolean>;
     /** For Sessions: the session writing `folder` is capturing, so clips go into it. */
     readonly begin: (folder: string) => Effect.Effect<void>;
     /**
@@ -80,6 +87,7 @@ export class Clips extends Context.Service<
       const media = yield* VideoFrames;
       const session = yield* Ref.make(Option.none<Session>());
       const running = yield* SubscriptionRef.make(Option.none<Running>());
+      const annotating = yield* SubscriptionRef.make(false);
       // The clip folder from createClip until it has stopped, which transcription leaves alone.
       const recording = yield* Ref.make(Option.none<string>());
       // Toggles, begin and end check, then change, the running clip; one at a time.
@@ -115,6 +123,7 @@ export class Clips extends Context.Service<
       const stopRunning = Effect.gen(function* () {
         const clip = yield* SubscriptionRef.getAndSet(running, Option.none());
         if (Option.isNone(clip)) return Option.none<string>();
+        yield* SubscriptionRef.set(annotating, false);
         const { folder, handle, scope } = clip.value;
         // The clip's files end at the stop request; the helper takes a moment to finish them.
         const stoppedAt = yield* DateTime.now;
@@ -202,12 +211,21 @@ export class Clips extends Context.Service<
         }
       });
 
+      const annotate = Effect.fn("Clips.annotate")(function* (on: boolean) {
+        const clip = yield* SubscriptionRef.get(running);
+        if (Option.isNone(clip)) return;
+        yield* clip.value.handle.annotate(on);
+        yield* SubscriptionRef.set(annotating, on);
+      }, exclusive);
+
       return Clips.of({
         toggle,
         recover,
         changes: SubscriptionRef.changes(running).pipe(
           Stream.map(Option.map((clip) => clip.startedAt)),
         ),
+        annotate,
+        annotating: SubscriptionRef.changes(annotating),
         begin: (folder) =>
           Deferred.make<void>().pipe(
             Effect.flatMap((ending) => Ref.set(session, Option.some({ folder, ending }))),

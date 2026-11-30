@@ -205,7 +205,10 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
           }),
           Effect.onInterrupt(() => Effect.ignore(stop)),
         );
-        return { stop };
+        return {
+          stop,
+          annotate: (on: boolean) => send(`annotate ${on ? "on" : "off"}`),
+        };
       });
 
       const screenshot = Effect.fn("SessionCaptureDarwin.screenshot")(function* (file: string) {

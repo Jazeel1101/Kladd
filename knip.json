@@ -13,6 +13,10 @@
       ]
     },
     "apps/*": {},
-    "packages/*": {}
+    "packages/*": {},
+    "apps/ui": {
+      "entry": ["src/canvas/main.tsx", "scripts/*.ts"],
+      "ignore": ["src/components/keyframery/**", "src/lib/keyframery.tsx"]
+    }
   }
 }

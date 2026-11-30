@@ -125,7 +125,10 @@ export const SessionCaptureLinux = Layer.effectContext(
         );
         yield* videoDone;
       }).pipe(Effect.withSpan("SessionCaptureLinux.stopClip"));
-      return { stop };
+      return {
+        stop,
+        annotate: (on: boolean) => (ink._tag === "Some" ? ink.value.annotate(on) : Effect.void),
+      };
     });
 
     return Context.make(SessionCapture, SessionCapture.of({ start })).pipe(

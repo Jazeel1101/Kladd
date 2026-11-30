@@ -7,6 +7,7 @@ import {
   type InkFrame,
   type WindowKind,
   emptyInk,
+  appName,
 } from "@kladd/domain";
 import {
   type HyprlandLayout,
@@ -83,16 +84,18 @@ const windowTable: Record<WindowKind, WindowSpec> = {
     }),
   },
   logging: {
-    // Exactly the panel (apps/ui/src/logging/LoggingOverlay.tsx): no empty, click-through parts.
-    // macOS draws its shadow.
-    size: { width: 320, height: 460 },
+    // The 300×400 panel and the 48 pt tab that hangs under its left or right corner. Clicks pass
+    // through the empty strip beside the tab. macOS draws the shadow from what the UI draws.
+    size: { width: 300, height: 448 },
     overlay: true,
     unfocusable: true,
+    clickThrough: true,
     // Normally placed beside the writing app by core's LoggingOverlay; this is only the fallback.
     position: placeWithoutWindow,
   },
   expanded: {
-    size: { width: 720, height: 560 },
+    // The overlays' 300×400 panel (apps/ui/src/lib/OverlayShell.tsx). The menu shows and hides it.
+    size: { width: 300, height: 400 },
     overlay: true,
     position: centred,
   },
@@ -185,7 +188,7 @@ const defaultBounds = (spec: WindowSpec, area: Rect): Rect =>
 const createWindow = (kind: WindowKind) => {
   const spec = windowTable[kind];
   const window = new BrowserWindow({
-    ...(spec.overlay ? overlayOptions : { title: "Kladd" }),
+    ...(spec.overlay ? overlayOptions : { title: appName }),
     ...(spec.noShadow ? { hasShadow: false } : {}),
     ...(spec.unfocusable ? { focusable: false } : {}),
     ...(spec.effect ? { focusable: false, enableLargerThanScreen: true } : {}),

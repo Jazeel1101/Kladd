@@ -56,11 +56,13 @@ struct InkStroke {
 struct InkInput {
   private(set) var live: InkStroke?
   private var chord = false
+  /// The pill's Annotate is on: draws as if ⇧ were held. ⌘, ⌃ or ⌥ still pause it while held.
+  var annotating = false
 
   /// One poll; `point` is nil off the main display. Returns a stroke that just finished.
   mutating func poll(shift: Bool, otherModifiers: Bool, point: CGPoint?, at time: Double) -> InkStroke? {
-    if !shift { chord = false } else if otherModifiers { chord = true }
-    guard shift, !chord, let point else { return finish() }
+    if !shift && !(annotating && otherModifiers) { chord = false } else if otherModifiers { chord = true }
+    guard shift || annotating, !chord, let point else { return finish() }
     if live == nil { live = InkStroke(t: time, end: time) }
     live?.add(point, at: time)
     return nil
@@ -94,6 +96,11 @@ func inkPath(_ points: [CGPoint], height: CGFloat) -> CGPath {
   private var panel: NSPanel?
   private var screen = CGRect.zero
   private var input = InkInput()
+  /// The pill's Annotate: the pointer draws without ⇧.
+  var annotating: Bool {
+    get { input.annotating }
+    set { input.annotating = newValue }
+  }
   private let liveLayer = CAShapeLayer()
   private var fading: [(layer: CAShapeLayer, since: Double)] = []
   private var timer: Timer?

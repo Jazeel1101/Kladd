@@ -6,7 +6,6 @@ import {
   type AppAdapter,
   type FocusSnapshot,
   type LoggingOverlayState,
-  type LoggingPanel,
   type Rect,
   type WritingTarget,
 } from "@kladd/domain";
@@ -24,23 +23,18 @@ const sameRect = (a: Rect, b: Rect) =>
 /**
  * Use case: show the logging overlay beside the window the user writes in, and tell its UI what
  * they write in. While it is open, it follows that app, so the writing target changes with the page,
- * and the overlay moves with its window. The pill's Summary opens and closes it; its settings button
- * swaps the summary for the log's settings. How placement works: docs/internals/overlay-placement.md.
+ * and the overlay moves with its window. The menu opens and closes it. How placement works:
+ * docs/internals/overlay-placement.md.
  */
 export class LoggingOverlay extends Context.Service<
   LoggingOverlay,
   {
-    /** Shows the overlay on its summary, beside the app the user writes in. Never fails. */
+    /** Shows the overlay beside the app the user writes in. Never fails. */
     readonly open: Effect.Effect<void>;
     /** Hides the overlay and stops following the app it was opened for. */
     readonly close: Effect.Effect<void>;
-    /**
-     * The pill's Summary: opens the overlay on its summary, switches it back to the summary from the
-     * settings, or closes it.
-     */
+    /** Opens the overlay, or closes it. */
     readonly toggle: Effect.Effect<void>;
-    /** The pill's settings button: swaps the open overlay between summary and settings, or opens it on settings. */
-    readonly toggleSettings: Effect.Effect<void>;
     /** The overlay now, then every change. */
     readonly changes: Stream.Stream<LoggingOverlayState>;
   }
@@ -98,7 +92,7 @@ export class LoggingOverlay extends Context.Service<
         );
       });
 
-      const show = Effect.fn("LoggingOverlay.show")(function* (panel: LoggingPanel) {
+      const show = Effect.fn("LoggingOverlay.show")(function* () {
         // Before setting the target: a watch of the previous app must not overwrite this one's.
         yield* FiberHandle.clear(following);
         const snapshot = yield* focus.current.pipe(
@@ -113,7 +107,7 @@ export class LoggingOverlay extends Context.Service<
           beside: snapshot.window !== null,
         });
         // Closed while it is shown, then open: the UI shows the new target first, then fades in.
-        yield* SubscriptionRef.set(state, { open: false, panel, target: adapter.target(snapshot) });
+        yield* SubscriptionRef.set(state, { open: false, target: adapter.target(snapshot) });
         yield* windows.show("logging", bounds);
         yield* SubscriptionRef.update(state, (current) => ({ ...current, open: true }));
         if (snapshot.app !== null) {
@@ -126,29 +120,14 @@ export class LoggingOverlay extends Context.Service<
         Effect.andThen(windows.hide("logging")),
       );
 
-      const setPanel = (panel: LoggingPanel) =>
-        SubscriptionRef.update(state, (current) => ({ ...current, panel }));
-
       const toggle = Effect.gen(function* () {
-        const { open, panel } = yield* SubscriptionRef.get(state);
-        if (!open) return yield* show("summary");
-        yield* panel === "settings" ? setPanel("summary") : hide;
-      });
-
-      const toggleSettings = Effect.gen(function* () {
-        const { open, panel } = yield* SubscriptionRef.get(state);
-        if (!open) return yield* show("settings");
-        yield* setPanel(panel === "settings" ? "summary" : "settings");
+        yield* (yield* SubscriptionRef.get(state)).open ? hide : show();
       });
 
       return LoggingOverlay.of({
-        open: show("summary").pipe(oneAtATime),
+        open: show().pipe(oneAtATime),
         close: hide.pipe(oneAtATime, Effect.withSpan("LoggingOverlay.close")),
         toggle: toggle.pipe(oneAtATime, Effect.withSpan("LoggingOverlay.toggle")),
-        toggleSettings: toggleSettings.pipe(
-          oneAtATime,
-          Effect.withSpan("LoggingOverlay.toggleSettings"),
-        ),
         changes: SubscriptionRef.changes(state),
       });
     }),
