@@ -1,6 +1,6 @@
-// `pnpm canvas`: pushes every state in src/canvas/frames.tsx to the design canvas (Doop), drawn by
+// `pnpm --filter @kladd/ui canvas`: pushes every state in src/canvas/frames.tsx to the design canvas (Doop), drawn by
 // the app's own components (docs/operations/design-canvas.md). On the pages it owns, a frame code
-// no longer has is deleted, so those pages show the app and nothing else.
+// no longer has is deleted (uncoded frames, such as the cover, are only ever replaced).
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -107,22 +107,15 @@ const write = (text: string) => writeFileSync(tmp, text);
 const gap = 80;
 const top = 380;
 
-/** Replaces the frame with this code on its page, or creates it; then puts it where it goes. */
+/** Replaces the frame with this name on its page, or creates it; then puts it where it goes. */
 const put = (
-  code: string | null,
   name: string,
   page: string,
   text: string,
   box: { x: number; y: number; width: number; height: number },
 ) => {
   const pageId = pageOf(page);
-  const existing = before.frames.find(
-    (f) =>
-      f.pageId === pageId &&
-      (code === null
-        ? codeOf(f.name) === undefined && /About this page|—/.test(f.name)
-        : f.name === name),
-  );
+  const existing = before.frames.find((f) => f.pageId === pageId && f.name === name);
   write(text);
   const placed = [`x:=${box.x}`, `y:=${box.y}`, `width:=${box.width}`, `height:=${box.height}`];
   if (existing === undefined) {
@@ -142,10 +135,9 @@ for (const page of new Set(frames.map((frame) => frame.page))) {
   const about = bare
     ? undefined
     : put(
-        null,
         `${page} — About this page`,
         page,
-        `<!doctype html><html><body style="margin:0"><doop-use component="PageHeader" eyebrow="${page.slice(0, 2)}" title="${page.slice(3)}" description="Drawn by the app's own components from apps/ui/src/canvas/frames.tsx, with sample data. Change a state there and run pnpm canvas; edits made here are overwritten. ${on.map((f) => f.code).join(", ")}."></doop-use></body></html>`,
+        `<!doctype html><html><body style="margin:0"><doop-use component="PageHeader" eyebrow="${page.slice(0, 2)}" title="${page.slice(3)}" description="Drawn by the app's own components from apps/ui/src/canvas/frames.tsx, with sample data. Change a state there and run pnpm --filter @kladd/ui canvas; edits made here are overwritten. ${on.map((f) => f.code).join(", ")}."></doop-use></body></html>`,
         { x: 0, y: 0, width: 720, height: 300 },
       );
   if (about !== undefined) kept.add(about);
@@ -153,7 +145,6 @@ for (const page of new Set(frames.map((frame) => frame.page))) {
   for (const frame of on) {
     const [width, stage] = frame.size;
     const id = put(
-      frame.code,
       frame.bare === true ? frame.name : `${frame.code} ${frame.name}`,
       page,
       html(frame),
