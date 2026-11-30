@@ -6,7 +6,11 @@
       "entry": ["tools/lint/*.ts"]
     },
     "apps/desktop": {
-      "entry": ["src/main/index.ts", "src/preload/index.ts", "scripts/*.ts"]
+      "entry": ["src/main/index.ts", "src/preload/index.ts", "scripts/*.ts"],
+      "ignoreDependencies": [
+        "@agentclientprotocol/claude-agent-acp",
+        "@agentclientprotocol/codex-acp"
+      ]
     },
     "apps/*": {},
     "packages/*": {}

@@ -1,9 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Generic, appAdapters } from "@kladd/adapters";
 import { AppAdapters, Clips, LoggingOverlay, Screenshots, Sessions } from "@kladd/core";
-import { IdsLive, SessionStoreFile, StorageConfig, SummaryAgentClaude } from "@kladd/infra";
+import {
+  CodingAgentsAcp,
+  IdsLive,
+  SessionStoreFile,
+  StorageConfig,
+  SummaryAgentLive,
+} from "@kladd/infra";
 import { app } from "electron";
 import { Layer } from "effect";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ElectronAppLive } from "./app";
 import { ClipShortcutLive } from "./clipShortcut";
 import { MenuBarLive } from "./menuBar";
@@ -25,6 +33,15 @@ const StorageConfigLive = Layer.succeed(
   StorageConfig.of({ dataDir: app.getPath("userData"), appVersion: app.getVersion() }),
 );
 
+/**
+ * The ACP adapters ship in Kladd's `dependencies`, and run on Electron as Node. They are
+ * resolved from here, the bundle.
+ */
+const CodingAgentsLive = CodingAgentsAcp({
+  node: process.execPath,
+  packageDir: (name) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`))),
+});
+
 const AppAdaptersLive = Layer.succeed(
   AppAdapters,
   AppAdapters.of({ all: appAdapters, fallback: Generic }),
@@ -39,7 +56,7 @@ const ElectronPortsLive = InkCanvasLive.pipe(
 const CoreLive = Sessions.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(LoggingOverlay.layer, Clips.layer, Screenshots.layer)),
   Layer.provideMerge(SessionStoreFile),
-  Layer.provide(SummaryAgentClaude),
+  Layer.provide(SummaryAgentLive.pipe(Layer.provide(CodingAgentsLive))),
   Layer.provide([PlatformLive, IdsLive, AppAdaptersLive]),
   Layer.provideMerge(ElectronPortsLive),
   // NodeServices also gives PlatformLive its ChildProcessSpawner (the macOS capture helper).

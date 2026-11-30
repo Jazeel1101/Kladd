@@ -224,6 +224,21 @@ describe("Sessions", () => {
     ),
   );
 
+  it.effect("an ended session left unfinished keeps the summary.md it has: no agent runs", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* (yield* SessionStore).finished("/sessions/old"));
+      assert.deepStrictEqual(yield* Ref.get(yield* SummaryAgentLog), []);
+    }).pipe(
+      Effect.provide(
+        kladd({
+          stored: [stored("old", { endedAt: DateTime.makeUnsafe(1000) })],
+          summaries: { old: "# Økt" },
+        }),
+      ),
+    ),
+  );
+
   it.effect("a failed summary still leaves the session ended and its overview written", () =>
     Effect.gen(function* () {
       const sessions = yield* Sessions;
@@ -237,7 +252,9 @@ describe("Sessions", () => {
       assert.deepStrictEqual(yield* state, Option.some("ended"));
     }).pipe(
       Effect.provide(
-        kladd({ summary: SummaryAgentTest(new SummaryFailed({ reason: "claude is missing" })) }),
+        kladd({
+          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+        }),
       ),
     ),
   );
@@ -289,7 +306,9 @@ describe("Sessions", () => {
       });
     }).pipe(
       Effect.provide(
-        kladd({ summary: SummaryAgentTest(new SummaryFailed({ reason: "claude is missing" })) }),
+        kladd({
+          summary: SummaryAgentTest(new SummaryFailed({ reason: "no coding agent is installed" })),
+        }),
       ),
     ),
   );

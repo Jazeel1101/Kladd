@@ -40,8 +40,8 @@ const packages = {
   infra: {
     dir: "packages/infra",
     workspace: ["core", "domain"],
-    // The Claude Agent SDK runs the summary agent; its tools take zod schemas.
-    npm: ["effect", "@anthropic-ai/claude-agent-sdk", "zod"],
+    // ACP runs the student's coding agents, and serves them Kladd's tools over MCP.
+    npm: ["effect", "@agentclientprotocol/sdk", "@modelcontextprotocol/server"],
     node: false,
     hint: "infra implements core's ports with platform-neutral Effect services (FileSystem, HttpClient, ...) and LLM agent SDKs. OS-specific code goes in packages/platform-<os>; wiring goes in apps/desktop.",
   },
