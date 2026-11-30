@@ -10,11 +10,11 @@
     "typecheck": "effect-tsgo tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@agentclientprotocol/sdk": "catalog:",
     "@kladd/core": "workspace:*",
     "@kladd/domain": "workspace:*",
-    "effect": "catalog:",
-    "zod": "catalog:"
+    "@modelcontextprotocol/server": "catalog:",
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",

@@ -6,6 +6,7 @@ import {
   type AccessibilityPermission,
   type CaptureMode,
   type ClipInfo,
+  type CodingAgentFailed,
   clipName,
   clipsFolder,
   FocusTrackingFailed,
@@ -33,6 +34,7 @@ import {
 import { Context, Effect, Layer, Option, Ref, Stream, SubscriptionRef } from "effect";
 import { AppAdapters } from "../ports/AppAdapters";
 import { ClipCapture } from "../ports/ClipCapture";
+import { type AgentPrompt, CodingAgents } from "../ports/CodingAgents";
 import { FocusTracker } from "../ports/FocusTracker";
 import { Ids } from "../ports/Ids";
 import { InkCanvas } from "../ports/InkCanvas";
@@ -454,6 +456,30 @@ export const OverlayWindowsTest = Layer.unwrap(
     );
   }),
 );
+
+/** What CodingAgentsTest saw: every prompt it was asked to run. Read it with `yield* CodingAgentsLog`. */
+export class CodingAgentsLog extends Context.Service<
+  CodingAgentsLog,
+  Ref.Ref<ReadonlyArray<AgentPrompt>>
+>()("kladd/core/testing/CodingAgentsLog") {}
+
+/** Runs no agent. Given a CodingAgentFailed, every run fails with it after it is logged. */
+export const CodingAgentsTest = (failure?: CodingAgentFailed) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const log = yield* Ref.make<ReadonlyArray<AgentPrompt>>([]);
+      const agents = CodingAgents.of({
+        run: (prompt) =>
+          Ref.update(log, (prompts) => [...prompts, prompt]).pipe(
+            Effect.andThen(failure === undefined ? Effect.void : Effect.fail(failure)),
+          ),
+      });
+      return Layer.mergeAll(
+        Layer.succeed(CodingAgents, agents),
+        Layer.succeed(CodingAgentsLog, log),
+      );
+    }),
+  );
 
 /** What SummaryAgentTest saw: every folder it was asked to summarize. Read it with `yield* SummaryAgentLog`. */
 export class SummaryAgentLog extends Context.Service<

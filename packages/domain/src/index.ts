@@ -1,4 +1,5 @@
 export * from "./AppAdapter";
+export * from "./CodingAgent";
 export * from "./Focus";
 export * from "./Ink";
 export * from "./LoggingOverlay";

@@ -3,6 +3,7 @@ export * from "./focus/askForAccessibility";
 export * from "./logging/LoggingOverlay";
 export * from "./ports/AppAdapters";
 export * from "./ports/ClipCapture";
+export * from "./ports/CodingAgents";
 export * from "./ports/FocusTracker";
 export * from "./ports/Ids";
 export * from "./ports/InkCanvas";
