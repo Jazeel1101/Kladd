@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import logo from "../../../../logo/variants/staf-logo-white.svg";
+import logo from "../../../../logo/variants/kladd-logo-white.svg";
 
 /** What can't be compromised on (AGENTS.md). */
 const principles = ["Overlays only", "Nothing leaves the Mac", "Light", "Recording never breaks"];
@@ -16,7 +16,7 @@ export const Cover = ({
     <div className="flex flex-col bg-card p-[72px] text-foreground">
       <p className="font-mono text-[13px] text-muted-foreground">UI states · macOS first</p>
       <div className="flex flex-1 flex-col items-start justify-center gap-10">{pills}</div>
-      <img src={logo} alt="Staf" className="h-[84px] self-start" />
+      <img src={logo} alt="Kladd" className="h-[84px] self-start" />
       <p className="mt-6 text-[19px] text-muted-foreground">
         Records the work. Helps write the log.
       </p>

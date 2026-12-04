@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo/variants/staf-symbol-app-icon.svg" width="96" alt="Staf app icon">
+  <img src="logo/variants/kladd-symbol-app-icon.svg" width="96" alt="Kladd app icon">
 </p>
 
 <h1 align="center">Kladd</h1>
