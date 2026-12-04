@@ -1,4 +1,5 @@
 import { DateTime, Duration, Option } from "effect";
+import { type PeriodicInfo, periodicFiles } from "./PeriodicScreenshot";
 import { elapsed } from "./Session";
 import {
   clipFiles,
@@ -24,6 +25,13 @@ export interface OverviewClip {
   readonly marks: number;
 }
 
+/** A periodic screenshot as the overview lists it. */
+export interface OverviewPeriodic {
+  /** Its folder's name in `periodic/`, from periodicName. */
+  readonly name: string;
+  readonly info: PeriodicInfo;
+}
+
 /** Everything `overview.md` is derived from; all of it can be read back from the session folder. */
 export interface OverviewInput {
   readonly session: SessionInfo;
@@ -33,11 +41,14 @@ export interface OverviewInput {
   readonly screenshots: ReadonlyArray<ScreenshotInfo>;
   /** In name order. */
   readonly clips: ReadonlyArray<OverviewClip>;
+  /** Redacted ones only, oldest first. */
+  readonly periodic: ReadonlyArray<OverviewPeriodic>;
 }
 
 /**
  * Whether a session holds nothing: no screenshot, clip or timeline event. A session that ends
- * like this is discarded rather than logged.
+ * like this is discarded rather than logged. Periodic screenshots don't count: the student never
+ * sees them, so a session with only those looks empty to them too.
  */
 export const isEmptySession = (input: OverviewInput): boolean =>
   input.screenshots.length === 0 && input.clips.length === 0 && input.events.length === 0;
@@ -235,6 +246,12 @@ export const renderOverview = (input: OverviewInput): string => {
     return `| ${onSessionClock(shot.takenAt)} | ${sessionFiles.screenshots}/${shot.id}.png | ${cell(app)} | ${cell(where)} |`;
   });
 
+  const periodicRows = input.periodic.map(({ name, info }) => {
+    const app = info.focus?.app?.name ?? "*unknown*";
+    const redacted = info.entities.length === 0 ? "nothing" : info.entities.join(", ");
+    return `| ${onSessionClock(info.takenAt)} | ${sessionFiles.periodic}/${name}/ | ${cell(app)} | ${redacted} |`;
+  });
+
   const rows = segments.map((segment) => {
     const [app, title] = segment.idle
       ? ["*idle*", ""]
@@ -298,6 +315,20 @@ export const renderOverview = (input: OverviewInput): string => {
           "| t | File | App | Window / selection |",
           "| --- | --- | --- | --- |",
           ...screenshotRows,
+        ]),
+    "",
+    "## Periodic screenshots",
+    "",
+    ...(input.periodic.length === 0
+      ? ["None."]
+      : [
+          `Kladd saved the screen by itself every few minutes; the student did not choose these, so use them for what they were doing between the screenshots and clips above. Sensitive text (names, contact details, ID numbers, keys) is blacked out in \`${periodicFiles.image}\` and replaced by \`<ENTITY>\` in \`${periodicFiles.text}\`; never try to recover it. Read \`${periodicFiles.text}\` before the image.`,
+          "",
+          `- \`${sessionFiles.periodic}/<name>/\`: \`${periodicFiles.image}\`, \`${periodicFiles.text}\` its OCR text, \`${periodicFiles.info}\` when it was taken, the app in front (no window title: it is not redacted), and the \`entities\` redacted.`,
+          "",
+          "| t | Folder | App | Redacted |",
+          "| --- | --- | --- | --- |",
+          ...periodicRows,
         ]),
     "",
     ...(auto

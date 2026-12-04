@@ -7,7 +7,7 @@
   "main": "dist/main/index.mjs",
   "scripts": {
     "build": "vp pack",
-    "package": "vp pack && vp run @kladd/ui#build && vp run @kladd/platform-darwin#build:native && electron-builder --config electron-builder.yml",
+    "package": "vp pack && vp run @kladd/ui#build && vp run @kladd/platform-darwin#build:native && vp run @kladd/infra#build:redact && electron-builder --config electron-builder.yml",
     "signing:setup": "sh scripts/create-signing-identity.sh",
     "typecheck": "effect-tsgo tsc -p tsconfig.json && effect-tsgo tsc -p tsconfig.preload.json"
   },

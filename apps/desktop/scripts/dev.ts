@@ -42,6 +42,10 @@ if (process.platform === "darwin") {
   if (swift.status !== 0) process.exit(swift.status ?? 1);
 }
 
+// The redaction sidecar (packages/infra/redact): a no-op once built, until its requirements change.
+const redact = spawnSync("vp", ["run", "@kladd/infra#build:redact"], { stdio: "inherit" });
+if (redact.status !== 0) process.exit(redact.status ?? 1);
+
 // `vp` starts the watcher as its own child, so killing `vp` alone would leave the watcher running.
 // In its own process group, the whole group can be stopped: on any exit of this script, including
 // Ctrl+C, which no longer reaches a detached group by itself.

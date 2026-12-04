@@ -1,16 +1,24 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Generic, appAdapters } from "@kladd/adapters";
-import { AppAdapters, Clips, LoggingOverlay, Screenshots, Sessions } from "@kladd/core";
+import {
+  AppAdapters,
+  Clips,
+  LoggingOverlay,
+  PeriodicScreenshots,
+  Screenshots,
+  Sessions,
+} from "@kladd/core";
 import {
   CodingAgentsAcp,
   IdsLive,
+  RedactorPresidio,
   SessionStoreFile,
   StorageConfig,
   SummaryAgentLive,
 } from "@kladd/infra";
 import { app } from "electron";
 import { Layer } from "effect";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ElectronAppLive } from "./app";
 import { ClipShortcutLive } from "./clipShortcut";
@@ -42,6 +50,18 @@ const CodingAgentsLive = CodingAgentsAcp({
   packageDir: (name) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`))),
 });
 
+/**
+ * The redaction sidecar (packages/infra/redact): shipped in Resources/redact
+ * (electron-builder.yml), or straight from its build in dev.
+ */
+const redactDir = app.isPackaged
+  ? join(process.resourcesPath, "redact")
+  : join(app.getAppPath(), "../../packages/infra/redact");
+const RedactorLive = RedactorPresidio({
+  python: join(redactDir, app.isPackaged ? "python" : ".build/python", "bin", "python3"),
+  script: join(redactDir, "kladd_redact.py"),
+});
+
 const AppAdaptersLive = Layer.succeed(
   AppAdapters,
   AppAdapters.of({ all: appAdapters, fallback: Generic }),
@@ -53,11 +73,12 @@ const ElectronPortsLive = InkCanvasLive.pipe(
   Layer.provide(ElectronAppLive),
 );
 
-const CoreLive = Sessions.layer.pipe(
+const CoreLive = PeriodicScreenshots.layer.pipe(
+  Layer.provideMerge(Sessions.layer),
   Layer.provideMerge(Layer.mergeAll(LoggingOverlay.layer, Clips.layer, Screenshots.layer)),
   Layer.provideMerge(SessionStoreFile),
   Layer.provide(SummaryAgentLive.pipe(Layer.provide(CodingAgentsLive))),
-  Layer.provide([PlatformLive, IdsLive, AppAdaptersLive]),
+  Layer.provide([PlatformLive, IdsLive, AppAdaptersLive, RedactorLive]),
   Layer.provideMerge(ElectronPortsLive),
   // NodeServices also gives PlatformLive its ChildProcessSpawner (the macOS capture helper).
   Layer.provide([StorageConfigLive, NodeServices.layer]),

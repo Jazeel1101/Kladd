@@ -14,3 +14,12 @@ export class ScreenCaptureFailed extends Schema.TaggedError<
   ScreenCaptureFailed,
   { readonly brand: unique symbol }
 >()("ScreenCaptureFailed", { reason: Schema.String }) {}
+
+/**
+ * An unattended capture was not taken, as it must not be: the screen could show what captures
+ * leave out, or the Mac is locked. Expected, so not a failure to warn about.
+ */
+export class ScreenPrivate extends Schema.TaggedError<
+  ScreenPrivate,
+  { readonly brand: unique symbol }
+>()("ScreenPrivate", {}) {}

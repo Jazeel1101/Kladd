@@ -1,4 +1,5 @@
 import {
+  type PeriodicDraft,
   SessionStore,
   type StoredSession,
   type UnstoppedClip,
@@ -8,6 +9,8 @@ import {
   ClipInfo,
   Mark,
   type OverviewClip,
+  type OverviewPeriodic,
+  PeriodicInfo,
   type ScreenshotId,
   ScreenshotInfo,
   Session,
@@ -19,6 +22,9 @@ import {
   clipName,
   clipsFolder,
   isSessionFolderOf,
+  periodicFiles,
+  periodicName,
+  periodicNumber,
   sessionFiles,
   sessionFolderName,
   sessionInfo,
@@ -30,6 +36,7 @@ import { StorageConfig } from "../StorageConfig";
 const SessionInfoJson = Schema.fromJsonString(Schema.toCodecJson(SessionInfo));
 const ScreenshotInfoJson = Schema.fromJsonString(Schema.toCodecJson(ScreenshotInfo));
 const ClipInfoJson = Schema.fromJsonString(Schema.toCodecJson(ClipInfo));
+const PeriodicInfoJson = Schema.fromJsonString(Schema.toCodecJson(PeriodicInfo));
 
 const decodeEvent = Schema.decodeUnknownOption(Schema.fromJsonString(TimelineEvent));
 const decodeSegment = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptSegment));
@@ -51,6 +58,14 @@ export const SessionStoreFile = Layer.effect(
     const path = yield* Path.Path;
     const { dataDir, appVersion } = yield* StorageConfig;
     const sessions = path.join(dataDir, "sessions");
+    // Raw periodic captures, before redaction: outside every session folder, and emptied at launch,
+    // so one a crash left behind lasts only until Kladd opens again.
+    const scratch = path.join(dataDir, "scratch", "periodic");
+    yield* fs
+      .remove(scratch, { recursive: true, force: true })
+      .pipe(
+        Effect.catch((error) => Effect.logWarning("Could not empty the periodic scratch", error)),
+      );
 
     const writeInfo = Effect.fn("SessionStoreFile.writeInfo")(function* (
       folder: string,
@@ -260,6 +275,72 @@ export const SessionStoreFile = Layer.effect(
       yield* writeClip(clip, update(yield* readClip(clip)));
     }, Effect.orDie);
 
+    const periodicDir = (folder: string) => path.join(folder, sessionFiles.periodic);
+
+    /** The periodic screenshot folders of a session folder, by number. */
+    const periodicFolders = Effect.fn("SessionStoreFile.periodicFolders")(function* (
+      folder: string,
+    ) {
+      const dir = periodicDir(folder);
+      if (!(yield* fs.exists(dir))) return [];
+      return (yield* fs.readDirectory(dir))
+        .flatMap((name) => {
+          const n = periodicNumber(name);
+          return n === null ? [] : [{ n, name }];
+        })
+        .toSorted((a, b) => a.n - b.n);
+    });
+
+    const createPeriodic = Effect.fn("SessionStoreFile.createPeriodic")(function* (folder: string) {
+      const last = (yield* periodicFolders(folder)).at(-1)?.n ?? 0;
+      const shot = path.join(periodicDir(folder), periodicName(last + 1));
+      yield* fs.makeDirectory(shot, { recursive: true });
+      yield* fs.makeDirectory(scratch, { recursive: true });
+      const raw = yield* fs.makeTempDirectory({ directory: scratch });
+      return {
+        folder: shot,
+        raw: path.join(raw, "raw.png"),
+        image: path.join(shot, periodicFiles.image),
+      } satisfies PeriodicDraft;
+    }, Effect.orDie);
+
+    const removeRaw = (draft: PeriodicDraft) =>
+      fs.remove(path.dirname(draft.raw), { recursive: true, force: true });
+
+    const savePeriodic = Effect.fn("SessionStoreFile.savePeriodic")(function* (
+      draft: PeriodicDraft,
+      info: PeriodicInfo,
+      text: string,
+    ) {
+      yield* removeRaw(draft);
+      yield* fs.writeFileString(path.join(draft.folder, periodicFiles.text), text);
+      // Last: a folder counts as a periodic screenshot only once it has shot.json.
+      const json = yield* Schema.encodeEffect(PeriodicInfoJson)(info);
+      yield* fs.writeFileString(path.join(draft.folder, periodicFiles.info), json);
+    }, Effect.orDie);
+
+    const dropPeriodic = Effect.fn("SessionStoreFile.dropPeriodic")(function* (
+      draft: PeriodicDraft,
+    ) {
+      yield* removeRaw(draft);
+      yield* fs.remove(draft.folder, { recursive: true, force: true });
+    }, Effect.orDie);
+
+    const periodic = Effect.fn("SessionStoreFile.periodic")(function* (folder: string) {
+      const found: Array<OverviewPeriodic> = [];
+      for (const { name } of yield* periodicFolders(folder)) {
+        const file = path.join(periodicDir(folder), name, periodicFiles.info);
+        if (!(yield* fs.exists(file))) continue;
+        const info = yield* fs.readFileString(file).pipe(
+          Effect.flatMap(Schema.decodeEffect(PeriodicInfoJson)),
+          Effect.tapError((error) => Effect.logWarning(`Skipped the periodic ${name}`, error)),
+          Effect.option,
+        );
+        if (Option.isSome(info)) found.push({ name, info: info.value });
+      }
+      return found;
+    });
+
     /** What the overview says about a clip; fails if its `clip.json` is unreadable. */
     const overviewClip = Effect.fn("SessionStoreFile.overviewClip")(function* (clip: string) {
       const transcript = path.join(clip, clipFiles.transcript);
@@ -288,6 +369,7 @@ export const SessionStoreFile = Layer.effect(
         events: yield* readLines(path.join(folder, sessionFiles.timeline), decodeEvent),
         screenshots: yield* screenshots(folder),
         clips,
+        periodic: yield* periodic(folder),
       };
     }, Effect.orDie);
 
@@ -312,6 +394,9 @@ export const SessionStoreFile = Layer.effect(
       screenshotFile,
       saveScreenshot,
       screenshots,
+      createPeriodic,
+      savePeriodic,
+      dropPeriodic,
       createClip,
       removeClip,
       updateClip,

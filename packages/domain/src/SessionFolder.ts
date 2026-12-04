@@ -8,13 +8,15 @@ import { Session, fieldsOf } from "./Session";
  * capture and the summary agent, which is only told to start with `overview.md`.
  * Every `t` is seconds since the session started; frame and focus files are named after it.
  * Screenshots the student took are in `screenshots/`, clips in `clips/` (clipsFolder), each clip
- * with its own clock. The timeline, frames and focus are written in auto mode only.
+ * with its own clock, and the redacted screenshots Kladd takes by itself in `periodic/`. The timeline, frames and focus are written in auto mode only.
  */
 export const sessionFiles = {
   /** SessionInfo. */
   session: "session.json",
   /** `<id>.png`, each with its ScreenshotInfo as `<id>.json`. */
   screenshots: "screenshots",
+  /** Live: one folder per periodic screenshot, named by periodicName, with periodicFiles. */
+  periodic: "periodic",
   /** Live, auto mode: one TimelineEvent per line. Lines can be slightly out of `t` order; sort before use. */
   timeline: "timeline.jsonl",
   /** Live, auto mode: `<t>.jpg` keyframes at full resolution, with `<t>.txt` OCR text beside them. */

@@ -10,6 +10,12 @@ files:
   - package.json
   - from: ../ui/dist
     to: ui
+# The redaction sidecar, a standalone Python with Presidio (docs/internals/redaction.md), built per OS.
+extraResources:
+  - from: ../../packages/infra/redact/.build/python
+    to: redact/python
+  - from: ../../packages/infra/redact/kladd_redact.py
+    to: redact/kladd_redact.py
 # main/preload are fully bundled; only electron-updater is a runtime dependency.
 npmRebuild: false
 # Code signing: self-signed, since there is no Apple Developer account. See docs/operations/signing.md.

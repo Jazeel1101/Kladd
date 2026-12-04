@@ -265,4 +265,47 @@ describe("SessionStoreFile", () => {
         );
       }).pipe(Effect.provide(inTempDir)),
   );
+  it.effect("saves periodic screenshots, numbered, and reads back only the saved ones", () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* store.create(session);
+      const takenAt = DateTime.makeUnsafe("2026-11-24T13:04:00Z");
+
+      const first = yield* store.createPeriodic(folder);
+      assert.strictEqual(first.folder, path.join(folder, "periodic", "screenshot-1"));
+      assert.strictEqual(first.image, path.join(first.folder, "screen.png"));
+      // The unredacted capture never goes in the session folder, but in scratch Kladd empties at launch.
+      assert.isFalse(first.raw.startsWith(folder));
+      assert.include(first.raw, path.join("scratch", "periodic"));
+      yield* fs.writeFileString(first.raw, "raw");
+      yield* fs.writeFileString(first.image, "redacted");
+      yield* store.savePeriodic(
+        first,
+        { takenAt, focus: null, entities: ["PERSON"] },
+        "Hi <PERSON>",
+      );
+      assert.isFalse(yield* fs.exists(first.raw));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(first.folder, "text.txt")),
+        "Hi <PERSON>",
+      );
+
+      const dropped = yield* store.createPeriodic(folder);
+      assert.strictEqual(path.basename(dropped.folder), "screenshot-2");
+      yield* fs.writeFileString(dropped.raw, "raw");
+      yield* store.dropPeriodic(dropped);
+      assert.isFalse(yield* fs.exists(dropped.raw));
+      assert.isFalse(yield* fs.exists(dropped.folder));
+
+      // One a crash cut off before shot.json is left out.
+      const unsaved = yield* store.createPeriodic(folder);
+      assert.strictEqual(path.basename(unsaved.folder), "screenshot-2");
+
+      assert.deepStrictEqual((yield* store.read(folder)).periodic, [
+        { name: "screenshot-1", info: { takenAt, focus: null, entities: ["PERSON"] } },
+      ]);
+    }).pipe(Effect.provide(inTempDir)),
+  );
 });

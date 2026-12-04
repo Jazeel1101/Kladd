@@ -67,6 +67,16 @@ export const ScreenCaptureDarwin = (helper: CaptureHelper) =>
         yield* captureResult(result);
       });
 
+      const unattendedScreenshot = Effect.fn("ScreenCaptureDarwin.unattendedScreenshot")(function* (
+        file: string,
+      ) {
+        if (yield* session.unattendedScreenshot(file)) return;
+        // Only the session's helper knows what is on screen; without it, take none.
+        return yield* new ScreenCaptureFailed({
+          reason: "no session helper for an unattended one",
+        });
+      });
+
       const recordVideo = Effect.fn("ScreenCaptureDarwin.recordVideo")(function* (file: string) {
         return yield* startCapture(spawner, helper, [
           "record",
@@ -77,6 +87,12 @@ export const ScreenCaptureDarwin = (helper: CaptureHelper) =>
         ]);
       });
 
-      return ScreenCapture.of({ permission, requestPermission, screenshot, recordVideo });
+      return ScreenCapture.of({
+        permission,
+        requestPermission,
+        screenshot,
+        unattendedScreenshot,
+        recordVideo,
+      });
     }),
   );

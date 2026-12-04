@@ -4,6 +4,7 @@ import {
   FocusTracker,
   ScreenCapture,
   SessionCapture,
+  TextRecognizer,
   Transcriber,
   VideoFrames,
 } from "@kladd/core";
@@ -11,6 +12,7 @@ import {
   FocusTrackerDarwin,
   ScreenCaptureDarwin,
   SessionCaptureDarwin,
+  TextRecognizerDarwin,
   TranscriberDarwin,
   VideoFramesDarwin,
 } from "@kladd/platform-darwin";
@@ -18,6 +20,7 @@ import {
   FocusTrackerLinux,
   ScreenCaptureLinux,
   SessionCaptureLinux,
+  TextRecognizerLinux,
   TranscriberLinux,
   VideoFramesLinux,
 } from "@kladd/platform-linux";
@@ -54,6 +57,7 @@ export const PlatformLive = Layer.unwrap(
         // The student's own whisper.cpp model, if any: Kladd downloads none on Linux.
         TranscriberLinux(join(app.getPath("userData"), "models")),
         VideoFramesLinux,
+        TextRecognizerLinux,
       );
     }
     if (process.platform !== "darwin") {
@@ -64,6 +68,7 @@ export const PlatformLive = Layer.unwrap(
         Layer.effect(ClipCapture, unsupported),
         Layer.effect(Transcriber, unsupported),
         Layer.effect(VideoFrames, unsupported),
+        Layer.effect(TextRecognizer, unsupported),
       );
     }
     const helper = captureHelper();
@@ -75,6 +80,7 @@ export const PlatformLive = Layer.unwrap(
       // The Whisper model is downloaded once and shared by every recording.
       TranscriberDarwin(helper, join(app.getPath("userData"), "models")),
       VideoFramesDarwin(helper),
+      TextRecognizerDarwin(helper),
     );
   }),
 );
