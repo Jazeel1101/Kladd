@@ -23,9 +23,14 @@ export class ScreenCapture extends Context.Service<
     readonly permission: Effect.Effect<ScreenCapturePermission, ScreenCaptureFailed>;
     /** Guides the user to grant permission (System Settings), then reports the result. */
     readonly requestPermission: Effect.Effect<ScreenCapturePermission, ScreenCaptureFailed>;
-    /** Saves the main display as a PNG at `file`. */
+    /**
+     * Saves the main display as a PNG at `file`. `unattended`: Kladd takes it by itself, so it
+     * fails instead when the screen could show what captures leave out (on macOS: an excluded app
+     * or a password field in front, or a privacy filter not yet updated), as auto mode's keyframes do.
+     */
     readonly screenshot: (
       file: string,
+      unattended?: boolean,
     ) => Effect.Effect<void, ScreenCapturePermissionDenied | ScreenCaptureFailed>;
     /**
      * Starts recording the main display to a video at `file`; succeeds once recording has started.

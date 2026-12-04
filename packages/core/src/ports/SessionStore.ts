@@ -1,6 +1,7 @@
 import type {
   ClipInfo,
   OverviewInput,
+  PeriodicInfo,
   ScreenshotId,
   ScreenshotInfo,
   Session,
@@ -27,6 +28,16 @@ export interface UnstoppedClip {
   readonly startedAt: DateTime.Utc;
   /** Its `screen.mp4` and `audio.m4a` that exist, video first. */
   readonly media: ReadonlyArray<string>;
+}
+
+/**
+ * A periodic screenshot being made: `raw`, where the unredacted capture goes, is outside the
+ * session folder, so a crash can't leave it there; `image` is where its redacted copy goes.
+ */
+export interface PeriodicDraft {
+  readonly folder: string;
+  readonly raw: string;
+  readonly image: string;
 }
 
 /**
@@ -61,6 +72,16 @@ export class SessionStore extends Context.Service<
     readonly saveScreenshot: (folder: string, info: ScreenshotInfo) => Effect.Effect<void>;
     /** The folder's screenshots, oldest first. Skips any whose `<id>.json` doesn't decode. */
     readonly screenshots: (folder: string) => Effect.Effect<ReadonlyArray<ScreenshotInfo>>;
+    /** Creates the session folder's next periodic screenshot folder, `periodic/<periodicName>`. */
+    readonly createPeriodic: (folder: string) => Effect.Effect<PeriodicDraft>;
+    /** Writes the draft's text and `shot.json`, last, and deletes its raw capture. */
+    readonly savePeriodic: (
+      draft: PeriodicDraft,
+      info: PeriodicInfo,
+      text: string,
+    ) => Effect.Effect<void>;
+    /** Deletes a draft that was not saved: its raw capture and its folder. */
+    readonly dropPeriodic: (draft: PeriodicDraft) => Effect.Effect<void>;
     /** Creates the session folder's next clip folder, `clips/<clipName>`, with `info`. Returns it. */
     readonly createClip: (folder: string, info: ClipInfo) => Effect.Effect<string>;
     /** Deletes a clip folder that recorded nothing; only the last one, so clip names stay in order. */

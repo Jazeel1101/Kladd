@@ -38,8 +38,8 @@ func writeJPEG(_ image: CGImage, to url: URL) -> Bool {
   return CGImageDestinationFinalize(destination)
 }
 
-/// Vision OCR, accurate mode (fast mode loses æøå). Nil when it fails.
-func recognizeText(_ image: CGImage) -> String? {
+/// Vision OCR's lines, accurate mode (fast mode loses æøå). Nil when it fails.
+func recognizeLines(_ image: CGImage) -> [VNRecognizedTextObservation]? {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.recognitionLanguages = ["nb-NO", "nn-NO", "en-US"]
@@ -50,7 +50,12 @@ func recognizeText(_ image: CGImage) -> String? {
     logError("OCR failed: \(error)")
     return nil
   }
-  return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+  return request.results ?? []
+}
+
+/// Vision OCR's text, one line per line. Nil when it fails.
+func recognizeText(_ image: CGImage) -> String? {
+  recognizeLines(image)?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
 }
 
 /// The image as `thumbWidth` x `thumbHeight` grayscale bytes.
@@ -83,6 +88,9 @@ enum SessionCommand: Equatable {
   case clipStop
   /// `screenshot <file.png>`: saves the main display there.
   case screenshot(URL)
+  /// `screenshot-unattended <file.png>`: the same, for one Kladd takes by itself (a periodic
+  /// screenshot): fails while `privateOnScreen`, as keyframes skip.
+  case unattendedScreenshot(URL)
   /// `annotate on|off`: the clip's ink draws without ⇧, or no longer.
   case annotate(Bool)
 
@@ -97,7 +105,10 @@ enum SessionCommand: Equatable {
     default:
       break
     }
-    for (prefix, make) in [("clip-start ", SessionCommand.clipStart), ("screenshot ", SessionCommand.screenshot)] {
+    for (prefix, make) in [
+      ("clip-start ", SessionCommand.clipStart), ("screenshot ", SessionCommand.screenshot),
+      ("screenshot-unattended ", SessionCommand.unattendedScreenshot),
+    ] {
       guard line.hasPrefix(prefix) else { continue }
       let path = String(line.dropFirst(prefix.count))
       guard path.hasPrefix("/") else { return nil }
@@ -199,9 +210,15 @@ func secureFieldFocused(_ app: NSRunningApplication) -> Bool {
   func command(_ line: String) {
     guard let command = SessionCommand(line) else { return logError("unknown command: \(line)") }
     switch command {
-    case .screenshot(let url):
+    case .screenshot(let url), .unattendedScreenshot(let url):
+      let unattended = command == .unattendedScreenshot(url)
+      if unattended && privateOnScreen() {
+        logError("private content on screen; no unattended screenshot")
+        return say("screenshot-failed \(url.path)")
+      }
       Task { @MainActor in
-        guard let image = await screenshot(), writePNG(image, to: url) else {
+        // Checked again after: an excluded app can have launched while it was taken.
+        guard let image = await screenshot(), !(unattended && privateOnScreen()), writePNG(image, to: url) else {
           logError("cannot save the screenshot \(url.path)")
           return say("screenshot-failed \(url.path)")
         }

@@ -53,8 +53,12 @@ export class SessionHelper extends Context.Service<
     /**
      * Saves the main display as a PNG at `file` through the running session helper. Succeeds with
      * false, doing nothing, when no session is running. Fails after `screenshotTimeout` unanswered.
+     * `unattended` (ScreenCapture.screenshot) fails it while private content could be on screen.
      */
-    readonly screenshot: (file: string) => Effect.Effect<boolean, ScreenCaptureFailed>;
+    readonly screenshot: (
+      file: string,
+      unattended: boolean,
+    ) => Effect.Effect<boolean, ScreenCaptureFailed>;
   }
 >()("kladd/platform-darwin/SessionHelper") {}
 
@@ -211,14 +215,17 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
         };
       });
 
-      const screenshot = Effect.fn("SessionCaptureDarwin.screenshot")(function* (file: string) {
+      const screenshot = Effect.fn("SessionCaptureDarwin.screenshot")(function* (
+        file: string,
+        unattended: boolean,
+      ) {
         const running = yield* Ref.get(current);
         if (Option.isNone(running)) return false;
         if (file.includes("\n")) return yield* failed(`bad screenshot file: ${file}`);
         const { send, screenshots } = running.value;
         const done = yield* Deferred.make<void, ScreenCaptureFailed>();
         yield* Ref.update(screenshots, (all) => new Map(all).set(file, done));
-        yield* send(`screenshot ${file}`);
+        yield* send(`${unattended ? "screenshot-unattended" : "screenshot"} ${file}`);
         yield* Deferred.await(done).pipe(
           Effect.timeoutOrElse({
             duration: screenshotTimeout,

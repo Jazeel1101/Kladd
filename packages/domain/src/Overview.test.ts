@@ -40,6 +40,7 @@ const frame = (t: number): TimelineEvent => ({
 
 /** A 40-minute session: a robot project in VS Code, a datasheet, a Slack flicker, a break. */
 const realistic: OverviewInput = {
+  periodic: [],
   session,
   events: [
     start,
@@ -163,6 +164,7 @@ describe("renderOverview", () => {
     const [clip] = realistic.clips;
     assert.isDefined(clip);
     const text = renderOverview({
+      periodic: [],
       session: { ...session, endedAt: null },
       events: [{ ...start, accessibility: false }, focus(0, "Code", null)],
       screenshots: [],
@@ -185,6 +187,7 @@ describe("renderOverview", () => {
   it("caps keyframes per row", () => {
     const frames = Array.from({ length: 10 }, (_, i) => frame(i * 20 + 1));
     const text = renderOverview({
+      periodic: [],
       session,
       events: [start, focus(0, "Code", "x"), ...frames, { type: "stop", t: 300, at: "x" }],
       screenshots: [],
@@ -213,6 +216,7 @@ describe("renderOverview", () => {
       ],
     };
     const text = renderOverview({
+      periodic: [],
       session: { ...session, mode: "manual" },
       events: [],
       screenshots: [
@@ -239,6 +243,7 @@ describe("renderOverview", () => {
 
   it("lists the pauses, and the duration without them", () => {
     const text = renderOverview({
+      periodic: [],
       session: {
         ...session,
         mode: "manual",
@@ -256,5 +261,28 @@ describe("renderOverview", () => {
     assert.include(text, "Duration 0:40:00 (t=0–2400), 0:25:00 without pauses.");
     assert.include(text, "Paused (the student took a break");
     assert.include(text, "- t=600–1500");
+  });
+  it("lists the periodic screenshots, what was redacted in each, and how to read them", () => {
+    const text = renderOverview({
+      ...realistic,
+      periodic: [
+        {
+          name: "screenshot-1",
+          info: {
+            takenAt: DateTime.makeUnsafe("2026-11-24T13:04:00Z"),
+            focus: null,
+            entities: ["EMAIL_ADDRESS", "PERSON"],
+          },
+        },
+        {
+          name: "screenshot-2",
+          info: { takenAt: DateTime.makeUnsafe("2026-11-24T13:06:00Z"), focus: null, entities: [] },
+        },
+      ],
+    });
+    assert.include(text, "| 120 | periodic/screenshot-1/ | *unknown* | EMAIL_ADDRESS, PERSON |");
+    assert.include(text, "| 240 | periodic/screenshot-2/ | *unknown* | nothing |");
+    assert.include(text, "never try to recover it");
+    assert.include(renderOverview(realistic), "## Periodic screenshots\n\nNone.");
   });
 });

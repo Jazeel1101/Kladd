@@ -56,8 +56,17 @@ export const ScreenCaptureDarwin = (helper: CaptureHelper) =>
 
       const pid = String(helper.excludePid);
 
-      const screenshot = Effect.fn("ScreenCaptureDarwin.screenshot")(function* (file: string) {
-        if (yield* session.screenshot(file)) return;
+      const screenshot = Effect.fn("ScreenCaptureDarwin.screenshot")(function* (
+        file: string,
+        unattended = false,
+      ) {
+        if (yield* session.screenshot(file, unattended)) return;
+        // Only the session's helper knows what is on screen; without it, take none unattended.
+        if (unattended) {
+          return yield* new ScreenCaptureFailed({
+            reason: "no session helper for an unattended one",
+          });
+        }
         const result = yield* run(["screenshot", "--out", file, "--exclude-pid", pid]).pipe(
           Effect.timeoutOrElse({
             duration: screenshotTimeout,

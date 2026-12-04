@@ -8,6 +8,7 @@ export * from "./LoggingOverlay";
 export * from "./Menu";
 export * from "./Overview";
 export * from "./PastSession";
+export * from "./PeriodicScreenshot";
 export * from "./Placement";
 export * from "./Screenshot";
 export * from "./ScreenCapture";

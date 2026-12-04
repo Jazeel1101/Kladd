@@ -5,3 +5,4 @@ export * from "./ScreenCaptureLinux";
 export * from "./SessionCaptureLinux";
 export * from "./TranscriberLinux";
 export * from "./VideoFramesLinux";
+export * from "./TextRecognizerLinux";

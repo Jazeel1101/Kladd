@@ -15,6 +15,7 @@
 //         clip-stop                  answers "clip-stopped" once the files are done, or
 //                                    "clip-failed <reason>" (also instead of "clip-recording")
 //         screenshot <file.png>      answers "screenshot-saved <file.png>" or "screenshot-failed <file.png>"
+//         screenshot-unattended <file.png>   the same, but fails while private content could be on screen
 //         annotate on|off            the clip's ink draws without ⇧ (Ink.swift), or no longer; no answer
 //   kladd-capture accessibility-status                    Accessibility: prints "granted" or "denied"
 //   kladd-capture accessibility-request --app <Kladd.app> [--timeout s]
@@ -22,6 +23,7 @@
 //   kladd-capture watch-focus [--exclude-pid pid]
 //       prints a FocusSnapshot line now and on each change in that app; ends when it quits or stdin closes.
 //   kladd-capture frame --video <file.mp4> --at <seconds> --out <file.jpg>   one frame of a clip (Frame.swift)
+//   kladd-capture ocr --image <file.png>                  prints the image's words as JSON (Ocr.swift)
 //
 // Exit codes: 0 done, 77 permission denied (also prints "denied"), 64 bad usage, 1 anything else.
 
@@ -311,12 +313,15 @@ Task { @MainActor in
     await runSession(args)
   case "frame":
     await runFrame(args)
+  case "ocr":
+    runOcr(args)
   default:
     fail(
       "usage: kladd-capture status | request --app <path> | screenshot --out <file> | record --out <file>"
         + " | session --dir <folder> --mode manual|auto"
         + " | accessibility-status | accessibility-request --app <path> | focus [--exclude-pid pid]"
-        + " | watch-focus [--exclude-pid pid] | frame --video <file> --at <seconds> --out <file.jpg>",
+        + " | watch-focus [--exclude-pid pid] | frame --video <file> --at <seconds> --out <file.jpg>"
+        + " | ocr --image <file.png>",
       code: exitUsage)
   }
 }

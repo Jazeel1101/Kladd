@@ -11,6 +11,14 @@ import {
   clipName,
   clipsFolder,
   FocusTrackingFailed,
+  type OcrWord,
+  type OverviewPeriodic,
+  type Redaction,
+  type RedactionFailed,
+  TextRecognitionFailed,
+  periodicFiles,
+  periodicName,
+  sessionFiles,
   type ScreenCaptureFailed,
   type ScreenshotInfo,
   type SummaryFailed,
@@ -40,10 +48,12 @@ import { FocusTracker } from "../ports/FocusTracker";
 import { Ids } from "../ports/Ids";
 import { InkCanvas } from "../ports/InkCanvas";
 import { OverlayWindows } from "../ports/OverlayWindows";
+import { Redactor } from "../ports/Redactor";
 import { ScreenCapture } from "../ports/ScreenCapture";
 import { SessionCapture } from "../ports/SessionCapture";
 import { SessionStore } from "../ports/SessionStore";
 import { SummaryAgent } from "../ports/SummaryAgent";
+import { TextRecognizer } from "../ports/TextRecognizer";
 import { Transcriber } from "../ports/Transcriber";
 import { VideoFrames } from "../ports/VideoFrames";
 
@@ -152,6 +162,50 @@ export const SessionCaptureTest = (
     }),
   );
 
+/** Reads `words` from every image; given a TextRecognitionFailed, every call fails with it. */
+export const TextRecognizerTest = (words: ReadonlyArray<OcrWord> | TextRecognitionFailed = []) =>
+  Layer.succeed(
+    TextRecognizer,
+    TextRecognizer.of({
+      recognize: () =>
+        words instanceof TextRecognitionFailed ? Effect.fail(words) : Effect.succeed(words),
+    }),
+  );
+
+/** What RedactorTest saw: the image of every redact. Read it with `yield* RedactorLog`. */
+export class RedactorLog extends Context.Service<RedactorLog, Ref.Ref<ReadonlyArray<string>>>()(
+  "kladd/core/testing/RedactorLog",
+) {}
+
+/**
+ * Writes nothing and returns the words joined by spaces, redacting nothing; given a Redaction,
+ * returns it; given a RedactionFailed, every call fails with it; given an Effect, runs it.
+ * Logs images in RedactorLog.
+ */
+export const RedactorTest = (
+  result: Redaction | RedactionFailed | Effect.Effect<Redaction> | null = null,
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const log = yield* Ref.make<ReadonlyArray<string>>([]);
+      const redactor = Redactor.of({
+        redact: (image, words) =>
+          Ref.update(log, (seen) => [...seen, image]).pipe(
+            Effect.andThen(
+              result === null
+                ? Effect.succeed({ text: words.map((w) => w.text).join(" "), entities: [] })
+                : Effect.isEffect(result)
+                  ? result
+                  : "_tag" in result
+                    ? Effect.fail(result)
+                    : Effect.succeed(result),
+            ),
+          ),
+      });
+      return Layer.mergeAll(Layer.succeed(Redactor, redactor), Layer.succeed(RedactorLog, log));
+    }),
+  );
+
 /** What TranscriberTest saw: the audio file of every transcribe. Read it with `yield* TranscriberLog`. */
 export class TranscriberLog extends Context.Service<
   TranscriberLog,
@@ -188,7 +242,8 @@ export const TranscriberTest = (language: string | TranscriptionFailed = "no") =
 /**
  * In-memory store. Starts empty, or with `sessions`, oldest first, their `screenshots` and
  * `clips`. Folders are `/sessions/<id>`, clips `/sessions/<id>/clips/001`, screenshots
- * `/sessions/<id>/screenshots/<id>.png`, with no sound and no live files but a clip's `media`;
+ * `/sessions/<id>/screenshots/<id>.png`, periodic screenshots `/sessions/<id>/periodic/screenshot-1`
+ * with their raw captures at `/tmp/raw-<n>.png` (a dropped one leaves nothing), with no sound and no live files but a clip's `media`;
  * SessionStoreFile's tests cover reading real ones.
  */
 export const SessionStoreTest = (
@@ -235,6 +290,8 @@ export const SessionStoreTest = (
           ]),
         ),
       );
+      const periodic = yield* Ref.make(new Map<string, ReadonlyArray<OverviewPeriodic>>());
+      const periodicCount = yield* Ref.make(0);
       const session = (folder: string) =>
         Ref.get(all).pipe(
           Effect.flatMap((saved) => Effect.fromNullishOr(saved.get(folder))),
@@ -274,6 +331,26 @@ export const SessionStoreTest = (
         saveScreenshot: (folder, info) =>
           Ref.update(shots, (now) => new Map(now).set(folder, [...(now.get(folder) ?? []), info])),
         screenshots: (folder) => Effect.map(Ref.get(shots), (now) => now.get(folder) ?? []),
+        createPeriodic: Effect.fn("SessionStoreTest.createPeriodic")(function* (folder: string) {
+          const n = (yield* Ref.get(periodic)).get(folder)?.length ?? 0;
+          const raw = yield* Ref.updateAndGet(periodicCount, (c) => c + 1);
+          const shot = `${folder}/${sessionFiles.periodic}/${periodicName(n + 1)}`;
+          return {
+            folder: shot,
+            raw: `/tmp/raw-${raw}.png`,
+            image: `${shot}/${periodicFiles.image}`,
+          };
+        }),
+        savePeriodic: (draft, info) =>
+          Ref.update(periodic, (now) => {
+            const folder = draft.folder.slice(
+              0,
+              draft.folder.indexOf(`/${sessionFiles.periodic}/`),
+            );
+            const name = draft.folder.slice(draft.folder.lastIndexOf("/") + 1);
+            return new Map(now).set(folder, [...(now.get(folder) ?? []), { name, info }]);
+          }),
+        dropPeriodic: () => Effect.void,
         createClip: (folder, created) =>
           Ref.modify(clips, (now) => {
             const clip = `${folder}/${clipsFolder}/${clipName([...now.keys()].filter(inFolder(folder)).length + 1)}`;
@@ -306,8 +383,9 @@ export const SessionStoreTest = (
             saved: session(folder),
             allClips: Ref.get(clips),
             allShots: Ref.get(shots),
+            allPeriodic: Ref.get(periodic),
           }).pipe(
-            Effect.map(({ saved, allClips, allShots }) => ({
+            Effect.map(({ saved, allClips, allShots, allPeriodic }) => ({
               session: sessionInfo(saved, "0.0.0-test"),
               events: [],
               screenshots: allShots.get(folder) ?? [],
@@ -320,6 +398,7 @@ export const SessionStoreTest = (
                   segments: null,
                   marks: 0,
                 })),
+              periodic: allPeriodic.get(folder) ?? [],
             })),
           ),
         writeOverview: (folder) => Ref.update(overviews, (written) => new Set(written).add(folder)),

@@ -4,3 +4,4 @@ export * from "./ScreenCaptureDarwin";
 export * from "./SessionCaptureDarwin";
 export * from "./TranscriberDarwin";
 export * from "./VideoFramesDarwin";
+export * from "./TextRecognizerDarwin";
