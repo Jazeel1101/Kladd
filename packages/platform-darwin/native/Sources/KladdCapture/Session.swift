@@ -53,6 +53,14 @@ func recognizeLines(_ image: CGImage) -> [VNRecognizedTextObservation]? {
   return request.results ?? []
 }
 
+/// Whether the login window covers the screen: the Mac is locked, or another user's session is
+/// in front.
+func screenLocked() -> Bool {
+  guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+  return session["CGSSessionScreenIsLocked"] as? Bool == true
+    || session[kCGSessionOnConsoleKey as String] as? Bool == false
+}
+
 /// Vision OCR's text, one line per line. Nil when it fails.
 func recognizeText(_ image: CGImage) -> String? {
   recognizeLines(image)?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
@@ -89,7 +97,7 @@ enum SessionCommand: Equatable {
   /// `screenshot <file.png>`: saves the main display there.
   case screenshot(URL)
   /// `screenshot-unattended <file.png>`: the same, for one Kladd takes by itself (a periodic
-  /// screenshot): fails while `privateOnScreen`, as keyframes skip.
+  /// screenshot): answers `screenshot-private` instead while `privateOnScreen`, as keyframes skip.
   case unattendedScreenshot(URL)
   /// `annotate on|off`: the clip's ink draws without ⇧, or no longer.
   case annotate(Bool)
@@ -205,20 +213,20 @@ func secureFieldFocused(_ app: NSRunningApplication) -> Bool {
   /// One line from stdin. A clip answers `clip-recording` once it has its first frame, then
   /// `clip-stopped` or `clip-failed <reason>` once it has ended; a clip that ends before its first
   /// frame answers only `clip-failed`. A screenshot answers `screenshot-saved <file>` or
-  /// `screenshot-failed <file>` (the reason goes to stderr). This process is the only
+  /// `screenshot-failed <file>` (the reason goes to stderr), and an unattended one
+  /// `screenshot-private <file>` while `privateOnScreen`. This process is the only
   /// ScreenCaptureKit user while it runs, so the ⌃⇧C screenshot is taken here too.
   func command(_ line: String) {
     guard let command = SessionCommand(line) else { return logError("unknown command: \(line)") }
     switch command {
     case .screenshot(let url), .unattendedScreenshot(let url):
       let unattended = command == .unattendedScreenshot(url)
-      if unattended && privateOnScreen() {
-        logError("private content on screen; no unattended screenshot")
-        return say("screenshot-failed \(url.path)")
-      }
+      if unattended && privateOnScreen() { return say("screenshot-private \(url.path)") }
       Task { @MainActor in
-        // Checked again after: an excluded app can have launched while it was taken.
-        guard let image = await screenshot(), !(unattended && privateOnScreen()), writePNG(image, to: url) else {
+        let image = await screenshot()
+        // Checked again after: an excluded app can have launched, or the Mac locked, while it was taken.
+        if unattended && privateOnScreen() { return say("screenshot-private \(url.path)") }
+        guard let image, writePNG(image, to: url) else {
           logError("cannot save the screenshot \(url.path)")
           return say("screenshot-failed \(url.path)")
         }
@@ -363,10 +371,10 @@ func secureFieldFocused(_ app: NSRunningApplication) -> Bool {
     }
   }
 
-  /// Whether a keyframe now could show what Kladd leaves out: an excluded app not yet filtered
-  /// out, a password field, or an excluded app in front.
+  /// Whether a keyframe now could show what Kladd leaves out: the Mac locked, an excluded app not
+  /// yet filtered out, a password field, or an excluded app in front.
   func privateOnScreen() -> Bool {
-    if privacy.pending { return true }
+    if privacy.pending || screenLocked() { return true }
     guard let front = userApp(excludePid: excludePid) else { return false }
     return excludedApps.contains(front.bundleIdentifier ?? "") || secureFieldFocused(front)
   }

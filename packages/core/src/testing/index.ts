@@ -26,6 +26,7 @@ import {
   clipFiles,
   VideoFrameFailed,
   ScreenCapturePermissionDenied,
+  ScreenPrivate,
   ScreenshotId,
   type ScreenCapturePermission,
   type Session,
@@ -62,6 +63,8 @@ const screenCaptureTest = (
   afterRequest: ScreenCapturePermission,
   /** Runs before every permission check: Effect.yieldNow lets concurrent calls interleave. */
   pause: Effect.Effect<void> = Effect.void,
+  /** Whether unattended screenshots fail with ScreenPrivate, as on a locked Mac. */
+  screenPrivate = false,
 ) =>
   Layer.effect(
     ScreenCapture,
@@ -74,6 +77,7 @@ const screenCaptureTest = (
         permission: Effect.andThen(pause, Ref.get(current)),
         requestPermission: Ref.set(current, afterRequest).pipe(Effect.as(afterRequest)),
         screenshot: () => capture,
+        unattendedScreenshot: () => (screenPrivate ? Effect.fail(new ScreenPrivate({})) : capture),
         recordVideo: () => Effect.as(capture, { stop: Effect.void }),
       });
     }),
@@ -90,6 +94,8 @@ export const ScreenCaptureTest = {
   grantedOnRequest: screenCaptureTest("denied", "granted"),
   /** Granted, but asking again would revoke it: shows that a granted permission is not requested. */
   grantedRevokedOnRequest: screenCaptureTest("granted", "denied"),
+  /** Granted, but the screen is private: unattended screenshots fail with ScreenPrivate. */
+  screenPrivate: screenCaptureTest("granted", "granted", Effect.void, true),
 };
 
 /**

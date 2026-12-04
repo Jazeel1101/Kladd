@@ -20,6 +20,10 @@ describe("parseSessionAnswer", () => {
       _tag: "ScreenshotFailed",
       file: "/tmp/shot.png",
     });
+    assert.deepStrictEqual(parseSessionAnswer("screenshot-private /tmp/shot.png"), {
+      _tag: "ScreenshotPrivate",
+      file: "/tmp/shot.png",
+    });
   });
 
   it("ignores anything else", () => {

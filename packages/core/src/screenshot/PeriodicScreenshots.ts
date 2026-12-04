@@ -12,7 +12,8 @@ import { whileSessionActive } from "../session/whileSessionActive";
  * Use case: every periodicInterval of an active session, saves a periodic screenshot
  * (GLOSSARY: "periodisk skjermbilde") in its folder: captured outside the folder, read by OCR,
  * redacted by Presidio, and only then saved. Nothing the student sees changes: no flight, no tray,
- * and a failure is logged and the screenshot dropped. A paused session takes none.
+ * and a failure is logged and the screenshot dropped. A paused session takes none, and none is
+ * taken while the screen is private (ScreenPrivate).
  */
 export class PeriodicScreenshots extends Context.Service<
   PeriodicScreenshots,
@@ -37,7 +38,7 @@ export class PeriodicScreenshots extends Context.Service<
           const takenAt = yield* DateTime.now;
           const [, at] = yield* Effect.all(
             [
-              capture.screenshot(draft.raw, true),
+              capture.unattendedScreenshot(draft.raw),
               focus.current.pipe(
                 Effect.map(periodicFocus),
                 Effect.orElseSucceed(() => null),
@@ -63,6 +64,8 @@ export class PeriodicScreenshots extends Context.Service<
         if (Option.isNone(folder)) return;
         yield* save(folder.value);
       }).pipe(
+        // A locked Mac or a password field in front: this one is skipped, and nothing is wrong.
+        Effect.catchTag("ScreenPrivate", () => Effect.void),
         // Storage failures are defects; one, such as a full disk, must not stop the next tick.
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)

@@ -103,6 +103,8 @@ export const ScreenCaptureLinux = Layer.effect(
       permission: granted,
       requestPermission: granted,
       screenshot,
+      // grim can't leave anything out, so there is nothing to check first (docs/internals/redaction.md).
+      unattendedScreenshot: screenshot,
       recordVideo,
     });
   }),

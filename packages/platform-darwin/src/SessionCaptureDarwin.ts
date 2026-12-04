@@ -1,5 +1,5 @@
 import { ClipCapture, SessionCapture } from "@kladd/core";
-import { type CaptureMode, excludedApps, ScreenCaptureFailed } from "@kladd/domain";
+import { type CaptureMode, excludedApps, ScreenCaptureFailed, ScreenPrivate } from "@kladd/domain";
 import { type Cause, Context, Deferred, Effect, Layer, Option, Queue, Ref, Stream } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { type CaptureHelper, clipAnswerTimeout, screenshotTimeout, startCapture } from "./helper";
@@ -10,7 +10,8 @@ export type SessionAnswer =
   | { readonly _tag: "ClipStopped" }
   | { readonly _tag: "ClipFailed"; readonly reason: string }
   | { readonly _tag: "ScreenshotSaved"; readonly file: string }
-  | { readonly _tag: "ScreenshotFailed"; readonly file: string };
+  | { readonly _tag: "ScreenshotFailed"; readonly file: string }
+  | { readonly _tag: "ScreenshotPrivate"; readonly file: string };
 
 const afterPrefix = (line: string, prefix: string): string | null =>
   line.startsWith(prefix) && line.length > prefix.length ? line.slice(prefix.length) : null;
@@ -24,6 +25,8 @@ export const parseSessionAnswer = (line: string): SessionAnswer | null => {
   if (saved !== null) return { _tag: "ScreenshotSaved", file: saved };
   const failed = afterPrefix(line, "screenshot-failed ");
   if (failed !== null) return { _tag: "ScreenshotFailed", file: failed };
+  const hidden = afterPrefix(line, "screenshot-private ");
+  if (hidden !== null) return { _tag: "ScreenshotPrivate", file: hidden };
   return null;
 };
 
@@ -38,7 +41,9 @@ interface Running {
   readonly send: (line: string) => Effect.Effect<void>;
   readonly clip: Ref.Ref<Option.Option<ClipWaiters>>;
   /** Screenshots asked for and not answered yet, by file. */
-  readonly screenshots: Ref.Ref<ReadonlyMap<string, Deferred.Deferred<void, ScreenCaptureFailed>>>;
+  readonly screenshots: Ref.Ref<
+    ReadonlyMap<string, Deferred.Deferred<void, ScreenCaptureFailed | ScreenPrivate>>
+  >;
 }
 
 const failed = (reason: string) => new ScreenCaptureFailed({ reason });
@@ -53,12 +58,15 @@ export class SessionHelper extends Context.Service<
     /**
      * Saves the main display as a PNG at `file` through the running session helper. Succeeds with
      * false, doing nothing, when no session is running. Fails after `screenshotTimeout` unanswered.
-     * `unattended` (ScreenCapture.screenshot) fails it while private content could be on screen.
      */
-    readonly screenshot: (
+    readonly screenshot: (file: string) => Effect.Effect<boolean, ScreenCaptureFailed>;
+    /**
+     * The same for ScreenCapture.unattendedScreenshot: fails with ScreenPrivate while the screen
+     * is private.
+     */
+    readonly unattendedScreenshot: (
       file: string,
-      unattended: boolean,
-    ) => Effect.Effect<boolean, ScreenCaptureFailed>;
+    ) => Effect.Effect<boolean, ScreenCaptureFailed | ScreenPrivate>;
   }
 >()("kladd/platform-darwin/SessionHelper") {}
 
@@ -98,7 +106,7 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
         );
         const clip = yield* Ref.make(Option.none<ClipWaiters>());
         const screenshots = yield* Ref.make<
-          ReadonlyMap<string, Deferred.Deferred<void, ScreenCaptureFailed>>
+          ReadonlyMap<string, Deferred.Deferred<void, ScreenCaptureFailed | ScreenPrivate>>
         >(new Map());
         const running: Running = {
           send: (line) => Queue.offer(stdin, `${line}\n`),
@@ -120,7 +128,7 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
                 : Deferred.fail(waiters.ended, failure),
             ),
           );
-        const answered = (file: string, failure: ScreenCaptureFailed | null) =>
+        const answered = (file: string, failure: ScreenCaptureFailed | ScreenPrivate | null) =>
           Effect.flatMap(Ref.get(screenshots), (all) => {
             const done = all.get(file);
             if (done === undefined) return Effect.logWarning("Unasked screenshot answer", file);
@@ -136,6 +144,9 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
           if (parsed._tag === "ScreenshotSaved") return yield* answered(parsed.file, null);
           if (parsed._tag === "ScreenshotFailed") {
             return yield* answered(parsed.file, failed("the session could not take a screenshot"));
+          }
+          if (parsed._tag === "ScreenshotPrivate") {
+            return yield* answered(parsed.file, new ScreenPrivate({}));
           }
           const waiters = yield* Ref.get(clip);
           if (Option.isNone(waiters)) {
@@ -215,17 +226,17 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
         };
       });
 
-      const screenshot = Effect.fn("SessionCaptureDarwin.screenshot")(function* (
+      const ask = Effect.fn("SessionCaptureDarwin.ask")(function* (
+        command: "screenshot" | "screenshot-unattended",
         file: string,
-        unattended: boolean,
       ) {
         const running = yield* Ref.get(current);
         if (Option.isNone(running)) return false;
         if (file.includes("\n")) return yield* failed(`bad screenshot file: ${file}`);
         const { send, screenshots } = running.value;
-        const done = yield* Deferred.make<void, ScreenCaptureFailed>();
+        const done = yield* Deferred.make<void, ScreenCaptureFailed | ScreenPrivate>();
         yield* Ref.update(screenshots, (all) => new Map(all).set(file, done));
-        yield* send(`${unattended ? "screenshot-unattended" : "screenshot"} ${file}`);
+        yield* send(`${command} ${file}`);
         yield* Deferred.await(done).pipe(
           Effect.timeoutOrElse({
             duration: screenshotTimeout,
@@ -241,10 +252,14 @@ export const SessionCaptureDarwin = (helper: CaptureHelper) =>
         );
         return true;
       });
+      // The helper answers screenshot-private only to an unattended one.
+      const screenshot = (file: string) =>
+        ask("screenshot", file).pipe(Effect.catchTag("ScreenPrivate", Effect.die));
+      const unattendedScreenshot = (file: string) => ask("screenshot-unattended", file);
 
       return Context.make(SessionCapture, SessionCapture.of({ start })).pipe(
         Context.add(ClipCapture, ClipCapture.of({ start: startClip })),
-        Context.add(SessionHelper, SessionHelper.of({ screenshot })),
+        Context.add(SessionHelper, SessionHelper.of({ screenshot, unattendedScreenshot })),
       );
     }),
   );

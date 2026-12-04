@@ -15,7 +15,8 @@
 //         clip-stop                  answers "clip-stopped" once the files are done, or
 //                                    "clip-failed <reason>" (also instead of "clip-recording")
 //         screenshot <file.png>      answers "screenshot-saved <file.png>" or "screenshot-failed <file.png>"
-//         screenshot-unattended <file.png>   the same, but fails while private content could be on screen
+//         screenshot-unattended <file.png>   the same, but answers "screenshot-private <file.png>" while the
+//                                    Mac is locked or private content could be on screen
 //         annotate on|off            the clip's ink draws without ⇧ (Ink.swift), or no longer; no answer
 //   kladd-capture accessibility-status                    Accessibility: prints "granted" or "denied"
 //   kladd-capture accessibility-request --app <Kladd.app> [--timeout s]

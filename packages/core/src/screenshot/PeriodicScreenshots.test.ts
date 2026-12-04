@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { RedactionFailed, emptyFocus, periodicInterval } from "@kladd/domain";
-import { Duration, Effect, Layer, Option, Ref, Stream } from "effect";
+import { Duration, Effect, Layer, Logger, Option, Ref, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { LoggingOverlay } from "../logging/LoggingOverlay";
 import { SessionStore } from "../ports/SessionStore";
@@ -31,6 +31,7 @@ const word = { text: "Kari", line: 1, x: 10, y: 10, width: 40, height: 12 };
 const kladd = (
   redactor = RedactorTest({ text: "<PERSON>", entities: ["PERSON"] }),
   focus = FocusTrackerTest(),
+  capture = ScreenCaptureTest.granted,
 ) =>
   PeriodicScreenshots.layer.pipe(
     Layer.provideMerge(Sessions.layer),
@@ -38,7 +39,7 @@ const kladd = (
     Layer.provideMerge(Layer.mergeAll(Clips.layer, Screenshots.layer)),
     Layer.provideMerge(
       Layer.mergeAll(
-        ScreenCaptureTest.granted,
+        capture,
         IdsTest,
         focus,
         AppAdaptersTest(),
@@ -54,6 +55,10 @@ const kladd = (
       ),
     ),
   );
+
+/** Logs only each line's level, into `levels`. */
+const loggingLevels = (levels: Array<string>) =>
+  Logger.layer([Logger.make(({ logLevel }) => void levels.push(logLevel))]);
 
 /** Lets the loop, which starts as the session does, reach its sleep. */
 const settle = Effect.gen(function* () {
@@ -126,14 +131,42 @@ describe("PeriodicScreenshots", () => {
     }).pipe(Effect.provide(kladd())),
   );
 
-  it.effect("drops a screenshot that could not be redacted, and the session goes on", () =>
-    Effect.gen(function* () {
+  it.effect("drops a screenshot that could not be redacted, warns, and the session goes on", () => {
+    const levels: Array<string> = [];
+    return Effect.gen(function* () {
       const sessions = yield* Sessions;
       yield* sessions.start("manual");
       yield* after(periodicInterval);
       assert.deepStrictEqual(yield* saved, []);
+      assert.include(levels, "Warn");
       assert.isTrue(Option.isSome(yield* sessions.current));
-    }).pipe(Effect.provide(kladd(RedactorTest(new RedactionFailed({ reason: "no python" }))))),
+    }).pipe(
+      Effect.provide(
+        kladd(RedactorTest(new RedactionFailed({ reason: "no python" }))).pipe(
+          Layer.provide(loggingLevels(levels)),
+        ),
+      ),
+    );
+  });
+
+  it.effect(
+    "skips one while the screen is private, such as a locked Mac, without a warning",
+    () => {
+      const levels: Array<string> = [];
+      return Effect.gen(function* () {
+        yield* (yield* Sessions).start("manual");
+        yield* after(periodicInterval);
+        assert.deepStrictEqual(yield* saved, []);
+        assert.deepStrictEqual(yield* Ref.get(yield* RedactorLog), []);
+        assert.notInclude(levels, "Warn");
+      }).pipe(
+        Effect.provide(
+          kladd(undefined, undefined, ScreenCaptureTest.screenPrivate).pipe(
+            Layer.provide(loggingLevels(levels)),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("takes none without an active session", () =>
