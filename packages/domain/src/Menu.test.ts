@@ -15,7 +15,7 @@ describe("menuEntries", () => {
       "—",
       "Past sessions…",
       "Settings…",
-      "Quit Staf",
+      "Quit Kladd",
     ]);
   });
 
